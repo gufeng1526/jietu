@@ -17,8 +17,12 @@ internal sealed class CaptureWindow : Window
     private SelectionImage? _selection;
     private Point? _start;
     private Tool? _tool;
+    private Rect _highlight = Rect.Empty;
+    private long _pressed;
+    private bool _manual;
+    internal bool Completed { get; private set; }
 
-    public CaptureWindow(BitmapSource screen)
+    public CaptureWindow(BitmapSource screen, IReadOnlyList<Rect>? windows = null)
     {
         _screen = screen;
         WindowStyle = WindowStyle.None;
@@ -35,13 +39,45 @@ internal sealed class CaptureWindow : Window
         Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, _canvas,
             new Canvas { Children = { _toolbar } } } };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        PreviewMouseDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Right) return;
+            e.Handled = true;
+            Close();
+        };
+
+        void Highlight(Point point)
+        {
+            if (_selection != null || _start != null || windows == null) return;
+            _highlight = WindowPicker.Hit(windows, point, _canvas.RenderSize, new Size(screen.PixelWidth, screen.PixelHeight));
+            if (_highlight.IsEmpty) _frame.Visibility = Visibility.Collapsed;
+            else
+            {
+                _frame.Stroke = Brushes.OrangeRed;
+                _frame.StrokeThickness = 3;
+                Place(_frame, _highlight);
+            }
+        }
+        Loaded += (_, _) => Highlight(Mouse.GetPosition(_canvas));
+        _canvas.MouseLeave += (_, _) =>
+        {
+            if (_start == null && _selection == null) _frame.Visibility = Visibility.Collapsed;
+        };
         _canvas.MouseLeftButtonDown += (_, e) =>
         {
             var point = e.GetPosition(_canvas);
             if (_selection != null && (_tool == null || !_selection.Area.Contains(point))) return;
-            if (_canvas.CaptureMouse()) _start = point;
+            Highlight(point);
+            if (!_canvas.CaptureMouse()) return;
+            _start = point;
+            _pressed = Environment.TickCount64;
+            _manual = false;
         };
-        _canvas.MouseMove += (_, e) => Drag(e.GetPosition(_canvas), false);
+        _canvas.MouseMove += (_, e) =>
+        {
+            if (_start == null) Highlight(e.GetPosition(_canvas));
+            else Drag(e.GetPosition(_canvas), false);
+        };
         _canvas.MouseLeftButtonUp += (_, e) => Drag(e.GetPosition(_canvas), true);
         _canvas.LostMouseCapture += (_, _) =>
         {
@@ -85,7 +121,7 @@ internal sealed class CaptureWindow : Window
         Add("提取文字", () => ReadText(false));
         Add("翻译", () => ReadText(true));
         Add("保存到本地", () => Finish(true));
-        Add("×", Close, "放弃截图 (Esc)").Foreground = Brushes.Firebrick;
+        Add("×", Close, "放弃截图 (右键或 Esc)").Foreground = Brushes.Firebrick;
         Add("✓", () => Finish(false), "复制图片到剪贴板").Background = Brushes.PaleGreen;
         return new Border
         {
@@ -105,6 +141,9 @@ internal sealed class CaptureWindow : Window
         element.Visibility = Visibility.Visible;
     }
 
+    internal static bool IsClick(Point start, Point end, long elapsed) =>
+        elapsed <= 350 && (end - start).LengthSquared < 16;
+
     private void Drag(Point end, bool finish)
     {
         if (_start is not Point start) return;
@@ -116,8 +155,12 @@ internal sealed class CaptureWindow : Window
         else
         {
             var view = _canvas.RenderSize;
-            var rect = Rect.Intersect(new Rect(start, end), new Rect(view));
-            Place(_frame, rect);
+            _manual |= !IsClick(start, end, Environment.TickCount64 - _pressed);
+            if (!_manual && !finish) return;
+            var rect = _manual ? Rect.Intersect(new Rect(start, end), new Rect(view)) : _highlight;
+            _frame.Stroke = Brushes.DodgerBlue;
+            _frame.StrokeThickness = 2;
+            if (!rect.IsEmpty) Place(_frame, rect);
             if (finish && rect.Width >= 3 && rect.Height >= 3)
             {
                 _selection = new SelectionImage(_screen, view, rect);
@@ -158,6 +201,7 @@ internal sealed class CaptureWindow : Window
                 File.WriteAllBytes(dialog.FileName, buffer.ToArray());
             }
             else Clipboard.SetImage(_selection!.Render());
+            Completed = true;
             Close();
         }
         catch (Exception ex)
@@ -186,8 +230,7 @@ internal sealed class CaptureWindow : Window
         {
             var text = await TextWindow.Recognize(_selection!.Render());
             if (!IsVisible) return;
-            if (string.IsNullOrWhiteSpace(text)) MessageBox.Show(this, "未识别到文字，请检查选区及 Windows OCR 语言包。", "提取文字");
-            else new TextWindow(text, translate) { Owner = this }.ShowDialog();
+            new TextWindow(text, translate) { Owner = this }.ShowDialog();
         }
         catch (Exception ex)
         {

@@ -46,12 +46,17 @@ public partial class MainWindow : Window
     {
         if (_capturing) return;
         _capturing = true;
+        var previous = WindowState;
+        var active = IsActive;
+        var completed = false;
         Hide();
         Dispatcher.BeginInvoke(() =>
         {
             try
             {
+                WindowPicker.DwmFlush();
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                var windows = WindowPicker.Snapshot(bounds);
                 using var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
                 using (var graphics = Graphics.FromImage(bitmap))
                     graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
@@ -59,7 +64,9 @@ public partial class MainWindow : Window
                 bitmap.Save(stream, ImageFormat.Png);
                 stream.Position = 0;
                 var screen = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                new CaptureWindow(screen).ShowDialog();
+                var overlay = new CaptureWindow(screen, windows);
+                overlay.ShowDialog();
+                completed = overlay.Completed;
             }
             catch (Exception ex)
             {
@@ -68,8 +75,10 @@ public partial class MainWindow : Window
             finally
             {
                 _capturing = false;
+                WindowState = completed ? WindowState.Minimized : previous;
+                ShowActivated = !completed && (active || previous == WindowState.Maximized);
                 Show();
-                Activate();
+                ShowActivated = true;
             }
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }

@@ -32,7 +32,7 @@ static class Program
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
@@ -95,16 +95,37 @@ static class Program
                 }
                 var input = "Hello + &#?\r\n100%";
                 var url = TextWindow.TranslationUrl(input);
-                Check(url.Contains("tl=zh-CN&text=" + Uri.EscapeDataString(input)) &&
-                    TextWindow.TranslationUrl("中文").Contains("tl=en&") &&
-                    TextWindow.TranslationUrl("日本語です").Contains("tl=zh-CN&"), "translation targets and escaping");
+                Check(url.Contains("autodetect%7Czh-CN&q=" + Uri.EscapeDataString(input)) &&
+                    TextWindow.TranslationUrl("中文").Contains("%7Cen&") &&
+                    TextWindow.TranslationUrl("日本語です").Contains("%7Czh-CN&"), "translation targets and escaping");
+                Check(TextWindow.CleanLine("中 文　字 TEST CODE\n下 一 行") == "中文字 TEST CODE\n下一行", "OCR spacing");
+                Check(TextWindow.ParseTranslation("""{"responseStatus":200,"responseData":{"translatedText":"a\n\u4e2d"}}""") == "a\n中", "JSON translation");
+                if (args.Contains("--online"))
+                {
+                    foreach (var sample in new[] { "Good morning", "早上好" })
+                    {
+                        var translated = await TextWindow.Translate(sample, default);
+                        Console.WriteLine(sample + " => " + translated);
+                        Check(sample == "Good morning" ? (translated.Contains("早上好") || translated.Trim() == "早安") :
+                            translated.Contains("morning", StringComparison.OrdinalIgnoreCase), "live translation");
+                    }
+                }
+                Check(CaptureWindow.IsClick(new Point(), new Point(2, 1), 100) &&
+                    !CaptureWindow.IsClick(new Point(), new Point(4, 0), 20) &&
+                    !CaptureWindow.IsClick(new Point(), new Point(), 600), "click vs drag and hold");
+                var windows = new[] { new Rect(500, 0, 100, 200), new Rect(-15, 30, 165, 150), new Rect(0, 0, 600, 360) };
+                Check(WindowPicker.Hit(windows, new Point(50, 45), new Size(400, 240), new Size(600, 360)) ==
+                    new Rect(0, 20, 100, 100), "z order, containment, clipping and DPI");
+                Check(TextWindow.ShouldAutoTranslate(false, "中文") == false &&
+                    TextWindow.ShouldAutoTranslate(true, "") == false &&
+                    TextWindow.ShouldAutoTranslate(true, "中文"), "one-click translation gate");
                 var review = new TextWindow("中文", true);
                 var panel = (DockPanel)review.Content;
-                var editor = panel.Children.OfType<TextBox>().Single();
+                var editor = panel.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
                 var send = panel.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().Last();
-                Check(send.Content.ToString()!.EndsWith("英语"), "review Chinese");
+                Check(send.Content.ToString() == "重新翻译", "online translation button");
                 editor.Text = "Sample text";
-                Check(send.Content.ToString()!.EndsWith("简中"), "edited target");
+                Check(send.Content.ToString() == "重新翻译", "edited target");
                 editor.Clear();
                 Check(!send.IsEnabled, "empty text cannot send");
                 review.Close();
@@ -147,6 +168,31 @@ static class Program
                 Check(cancelled && overlay.IsVisible && Pixel(kept.Render(), 36, 10) == 0xff0000, "cancel Save As and draw again");
                 Click("×");
                 Check(!overlay.IsVisible, "discard via toolbar");
+                var test = new CaptureWindow(source, windows)
+                {
+                    WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
+                    Topmost = false, ShowActivated = false, ShowInTaskbar = false
+                };
+                test.Show();
+                test.UpdateLayout();
+                var point = new Point(55, 50);
+                type.GetField("_highlight", flags)!.SetValue(test, new Rect(0, 30, 150, 150));
+                type.GetField("_start", flags)!.SetValue(test, point);
+                type.GetField("_pressed", flags)!.SetValue(test, Environment.TickCount64);
+                type.GetMethod("Drag", flags)!.Invoke(test, new object[] { point, true });
+                var clicked = (SelectionImage)type.GetField("_selection", flags)!.GetValue(test)!;
+                Check(clicked.Area.Width == 150 && Pixel(clicked.Render(), 0, 0) == 0xffffff, "click window, no frame");
+                var bar = (Border)type.GetField("_toolbar", flags)!.GetValue(test)!;
+                clicked.Preview(Tool.Arrow, new Point(10, 45), new Point(110, 45));
+                clicked.Commit();
+                var export = clicked.Render();
+                Check(bar.IsVisible && export.PixelWidth == 150 && export.PixelHeight == 150 &&
+                    Pixel(export, 40, 15) == 0xff0000 && Pixel(export, 0, 0) == 0xffffff,
+                    "annotated export excludes visible toolbar and frame");
+                var right = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                    0, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent };
+                bar.RaiseEvent(right);
+                Check(right.Handled && !test.IsVisible && !test.Completed, "right click cancels on toolbar");
                 app.Shutdown(0);
             }
             catch (Exception ex)
