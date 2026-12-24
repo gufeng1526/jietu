@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 
 namespace Jietu;
 
@@ -26,8 +27,18 @@ public partial class MainWindow : Window
     {
         _source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         _source.AddHook(WndProc);
+        RegisterStartup();
         if (!RegisterHotKey(_source.Handle, HotkeyId, ModAlt, VkA))
-            MessageBox.Show("Alt+A 无法注册，可能正被其他程序占用。仍可点击“开始截图”。", "快捷键不可用", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Alt+A 无法注册，可能正被其他程序占用。", "快捷键不可用", MessageBoxButton.OK, MessageBoxImage.Information);
+        Hide();
+    }
+
+    private static void RegisterStartup()
+    {
+        var path = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(path) || !string.Equals(System.IO.Path.GetFileName(path), "Jietu.exe", StringComparison.OrdinalIgnoreCase)) return;
+        using var key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        key?.SetValue("Jietu", $"\"{path}\"");
     }
 
     private void Window_Closed(object? sender, EventArgs e)
@@ -47,10 +58,6 @@ public partial class MainWindow : Window
     {
         if (_capturing) return;
         _capturing = true;
-        var previous = WindowState;
-        var active = IsActive;
-        var previousOpacity = Opacity;
-        var completed = false;
         Opacity = 0;
         Hide();
         Dispatcher.BeginInvoke(async () =>
@@ -71,7 +78,6 @@ public partial class MainWindow : Window
                 var screen = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
                 var overlay = new CaptureWindow(screen, windows);
                 overlay.ShowDialog();
-                completed = overlay.Completed;
             }
             catch (Exception ex)
             {
@@ -80,11 +86,8 @@ public partial class MainWindow : Window
             finally
             {
                 _capturing = false;
-                WindowState = completed ? WindowState.Minimized : previous;
-                ShowActivated = !completed && (active || previous == WindowState.Maximized);
-                Opacity = previousOpacity;
-                Show();
-                ShowActivated = true;
+                Opacity = 0;
+                Hide();
             }
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
