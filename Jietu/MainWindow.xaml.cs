@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -48,12 +49,16 @@ public partial class MainWindow : Window
         _capturing = true;
         var previous = WindowState;
         var active = IsActive;
+        var previousOpacity = Opacity;
         var completed = false;
+        Opacity = 0;
         Hide();
-        Dispatcher.BeginInvoke(() =>
+        Dispatcher.BeginInvoke(async () =>
         {
             try
             {
+                // 等待窗口从 DWM 合成画面中完全移除，避免把隐藏过程的半透明残影截进去。
+                await Task.Delay(16);
                 WindowPicker.DwmFlush();
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
                 var windows = WindowPicker.Snapshot(bounds);
@@ -77,6 +82,7 @@ public partial class MainWindow : Window
                 _capturing = false;
                 WindowState = completed ? WindowState.Minimized : previous;
                 ShowActivated = !completed && (active || previous == WindowState.Maximized);
+                Opacity = previousOpacity;
                 Show();
                 ShowActivated = true;
             }

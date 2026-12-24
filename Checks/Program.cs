@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Jietu;
 
@@ -58,6 +59,9 @@ static class Program
                 adjustable.Resize(source, new Rect(20, 20, 240, 180));
                 Check(adjustable.Render().PixelWidth == 360 && adjustable.Render().PixelHeight == 270,
                     "resize selection after capture");
+                adjustable.Move(source, new Rect(100, 50, 240, 180));
+                Check(Math.Abs(adjustable.Area.X - 100) < .01 && Math.Abs(adjustable.Area.Y - 50) < .01,
+                    "move selection after capture");
                 var recognized = await TextWindow.Recognize(plain);
                 Console.WriteLine("OCR [" + recognized + "]");
                 var compact = recognized.Replace(" ", "");
@@ -144,13 +148,17 @@ static class Program
                 overlay.Show();
                 overlay.UpdateLayout();
                 var grid = (Grid)overlay.Content;
-                var toolbar = (Border)((Canvas)grid.Children[2]).Children[0];
+                var toolbarCanvas = grid.Children.OfType<Canvas>()
+                    .Single(c => c.Children.OfType<Border>().Any());
+                var toolbar = toolbarCanvas.Children.OfType<Border>().Single();
                 Check(toolbar.Visibility == Visibility.Collapsed, "toolbar initially hidden");
                 var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
                 var type = typeof(CaptureWindow);
                 type.GetField("_start", flags)!.SetValue(overlay, new Point(grid.ActualWidth - 110, grid.ActualHeight - 80));
                 type.GetMethod("Drag", flags)!.Invoke(overlay, new object[] { new Point(grid.ActualWidth, grid.ActualHeight), true });
                 overlay.UpdateLayout();
+                var shades = (Rectangle[])type.GetField("_shadeParts", flags)!.GetValue(overlay)!;
+                Check(shades.Any(s => s.Visibility == Visibility.Visible), "outside selection dimmed");
                 Check(Canvas.GetLeft(toolbar) + toolbar.ActualWidth <= grid.ActualWidth + 1 &&
                     Canvas.GetTop(toolbar) + toolbar.ActualHeight <= grid.ActualHeight - 80, "edge toolbar");
                 Button FindButton(string label) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()

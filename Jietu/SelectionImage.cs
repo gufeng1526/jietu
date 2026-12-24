@@ -49,6 +49,18 @@ internal sealed class SelectionImage
         _preview = null;
     }
 
+    public void Move(BitmapSource screen, Rect selection)
+    {
+        var crop = Pixels(selection, _sx, _sy, screen.PixelWidth, screen.PixelHeight);
+        Area = new Rect(crop.X / _sx, crop.Y / _sy, crop.Width / _sx, crop.Height / _sy);
+        _bounds = new Rect(0, 0, crop.Width, crop.Height);
+        _drawing.Children.Clear();
+        _drawing.ClipGeometry = new RectangleGeometry(_bounds);
+        _drawing.Children.Add(new ImageDrawing(new CroppedBitmap(screen, crop), _bounds));
+        _mosaic = null;
+        _preview = null;
+    }
+
     private static Int32Rect Pixels(Rect r, double sx, double sy, int width, int height)
     {
         int x = Math.Clamp((int)Math.Floor(r.Left * sx), 0, width - 1);

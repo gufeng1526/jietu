@@ -9,11 +9,16 @@ namespace Jietu;
 
 internal sealed class CaptureWindow : Window
 {
-    private enum ResizeHandle { None, Left, Top, Right, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+    private enum ResizeHandle { None, Move, Left, Top, Right, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
 
     private readonly BitmapSource _screen;
     private readonly Canvas _canvas = new() { Background = Brushes.Transparent };
     private readonly Image _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
+    private readonly Rectangle[] _shadeParts = Enumerable.Range(0, 4).Select(_ => new Rectangle
+    {
+        Fill = new SolidColorBrush(Color.FromArgb(115, 15, 23, 42)), IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed
+    }).ToArray();
     private readonly Rectangle _frame = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 2, IsHitTestVisible = false };
     private readonly Dictionary<ResizeHandle, Rectangle> _handles = new();
     private readonly Border _toolbar;
@@ -40,6 +45,8 @@ internal sealed class CaptureWindow : Window
         Topmost = true;
         Title = "截图编辑";
         _canvas.Cursor = Cursors.Cross;
+        var shade = new Canvas { IsHitTestVisible = false };
+        foreach (var part in _shadeParts) shade.Children.Add(part);
         _canvas.Children.Add(_image);
         _canvas.Children.Add(_frame);
         foreach (var handle in Enum.GetValues<ResizeHandle>().Where(h => h != ResizeHandle.None))
@@ -54,7 +61,7 @@ internal sealed class CaptureWindow : Window
             _canvas.Children.Add(marker);
         }
         _toolbar = BuildToolbar();
-        Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, _canvas,
+        Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, shade, _canvas,
             new Canvas { Children = { _toolbar } } } };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         PreviewMouseDown += (_, e) =>
@@ -89,6 +96,8 @@ internal sealed class CaptureWindow : Window
                 if (_tool == null)
                 {
                     _resizeHandle = HitResizeHandle(point);
+                    if (_resizeHandle == ResizeHandle.None && _selection.Area.Contains(point))
+                        _resizeHandle = ResizeHandle.Move;
                     if (_resizeHandle == ResizeHandle.None) return;
                     _resizeStartPoint = point;
                     _resizeStartArea = _selection.Area;
@@ -106,7 +115,12 @@ internal sealed class CaptureWindow : Window
             if (_start == null)
             {
                 var point = e.GetPosition(_canvas);
-                if (_selection != null && _tool == null) _canvas.Cursor = CursorFor(HitResizeHandle(point));
+                if (_selection != null && _tool == null)
+                {
+                    var handle = HitResizeHandle(point);
+                    _canvas.Cursor = handle == ResizeHandle.None && _selection.Area.Contains(point)
+                        ? Cursors.SizeAll : CursorFor(handle);
+                }
                 else Highlight(point);
             }
             else Drag(e.GetPosition(_canvas), false);
@@ -229,6 +243,7 @@ internal sealed class CaptureWindow : Window
 
     private static Cursor CursorFor(ResizeHandle handle) => handle switch
     {
+        ResizeHandle.Move => Cursors.SizeAll,
         ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
         ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
         ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
@@ -241,6 +256,7 @@ internal sealed class CaptureWindow : Window
         if (_selection == null) return;
         Place(_image, _selection.Area);
         Place(_frame, _selection.Area);
+        UpdateShade(_selection.Area);
         _frame.Stroke = Brushes.DodgerBlue;
         _frame.StrokeThickness = 2;
         var area = _selection.Area;
@@ -263,6 +279,27 @@ internal sealed class CaptureWindow : Window
         }
         _sizeText.Text = $"{Math.Max(1, (int)Math.Round(area.Width))} × {Math.Max(1, (int)Math.Round(area.Height))}";
         LayoutToolbar(area);
+    }
+
+    private void UpdateShade(Rect area)
+    {
+        var view = _canvas.RenderSize;
+        var parts = new[]
+        {
+            new Rect(0, 0, view.Width, Math.Max(0, area.Top)),
+            new Rect(0, area.Bottom, view.Width, Math.Max(0, view.Height - area.Bottom)),
+            new Rect(0, area.Top, Math.Max(0, area.Left), Math.Max(0, area.Height)),
+            new Rect(area.Right, area.Top, Math.Max(0, view.Width - area.Right), Math.Max(0, area.Height))
+        };
+        for (var i = 0; i < _shadeParts.Length; i++)
+        {
+            if (parts[i].Width < 1 || parts[i].Height < 1)
+            {
+                _shadeParts[i].Visibility = Visibility.Collapsed;
+                continue;
+            }
+            Place(_shadeParts[i], parts[i]);
+        }
     }
 
     private void LayoutToolbar(Rect area)
@@ -301,6 +338,19 @@ internal sealed class CaptureWindow : Window
         UpdateSelectionVisuals();
     }
 
+    private void MoveSelection(Point point)
+    {
+        if (_selection == null) return;
+        var view = _canvas.RenderSize;
+        var area = _resizeStartArea;
+        var dx = point.X - _resizeStartPoint.X;
+        var dy = point.Y - _resizeStartPoint.Y;
+        var left = Math.Clamp(area.Left + dx, 0, Math.Max(0, view.Width - area.Width));
+        var top = Math.Clamp(area.Top + dy, 0, Math.Max(0, view.Height - area.Height));
+        _selection.Move(_screen, new Rect(left, top, area.Width, area.Height));
+        UpdateSelectionVisuals();
+    }
+
     internal static bool IsClick(Point start, Point end, long elapsed) =>
         elapsed <= 350 && (end - start).LengthSquared < 16;
 
@@ -309,7 +359,11 @@ internal sealed class CaptureWindow : Window
         if (_start is not Point start) return;
         if (_selection != null)
         {
-            if (_resizeHandle != ResizeHandle.None)
+            if (_resizeHandle == ResizeHandle.Move)
+            {
+                MoveSelection(end);
+            }
+            else if (_resizeHandle != ResizeHandle.None)
             {
                 ResizeSelection(end);
             }
