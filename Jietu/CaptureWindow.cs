@@ -1,106 +1,202 @@
 using System.Windows;
-using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
+using Microsoft.Win32;
 
 namespace Jietu;
 
 internal sealed class CaptureWindow : Window
 {
-    private readonly Canvas _canvas = new();
-    private readonly Rectangle _selection = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 2, Fill = new SolidColorBrush(Color.FromArgb(28, 40, 130, 255)), Visibility = Visibility.Collapsed };
+    private readonly BitmapSource _screen;
+    private readonly Canvas _canvas = new() { Background = Brushes.Transparent };
+    private readonly Image _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
+    private readonly Rectangle _frame = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 2, IsHitTestVisible = false };
     private readonly Border _toolbar;
-    private Point _start;
-    private Rect _selectedRect;
-    private bool _dragging;
-    private bool _selected;
-
-    public event EventHandler<Rect>? SelectionMade;
-    public event EventHandler? Confirmed;
-    public event EventHandler? SaveRequested;
-    public event EventHandler? Cancelled;
+    private SelectionImage? _selection;
+    private Point? _start;
+    private Tool? _tool;
 
     public CaptureWindow(BitmapSource screen)
     {
+        _screen = screen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = Top = 0;
         WindowState = WindowState.Maximized;
         Topmost = true;
-        Cursor = Cursors.Cross;
-        Background = Brushes.Black;
-        _canvas.Children.Add(new Image { Source = screen, Stretch = Stretch.Fill, IsHitTestVisible = false });
-        _canvas.Children.Add(_selection);
+        Title = "截图编辑";
+        _canvas.Cursor = Cursors.Cross;
+        _canvas.Children.Add(_image);
+        _canvas.Children.Add(_frame);
         _toolbar = BuildToolbar();
-        _toolbar.Visibility = Visibility.Collapsed;
-        _canvas.Children.Add(_toolbar);
-        Content = _canvas;
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) { Cancelled?.Invoke(this, EventArgs.Empty); Close(); } };
-        MouseLeftButtonDown += OnMouseDown;
-        MouseMove += OnMouseMove;
-        MouseLeftButtonUp += OnMouseUp;
+        Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, _canvas,
+            new Canvas { Children = { _toolbar } } } };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        _canvas.MouseLeftButtonDown += (_, e) =>
+        {
+            var point = e.GetPosition(_canvas);
+            if (_selection != null && (_tool == null || !_selection.Area.Contains(point))) return;
+            if (_canvas.CaptureMouse()) _start = point;
+        };
+        _canvas.MouseMove += (_, e) => Drag(e.GetPosition(_canvas), false);
+        _canvas.MouseLeftButtonUp += (_, e) => Drag(e.GetPosition(_canvas), true);
+        _canvas.LostMouseCapture += (_, _) =>
+        {
+            _start = null;
+            _selection?.ClearPreview();
+            if (_selection == null) _frame.Visibility = Visibility.Collapsed;
+        };
     }
 
     private Border BuildToolbar()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        AddButton(row, "×", () => { Cancelled?.Invoke(this, EventArgs.Empty); Close(); });
-        AddButton(row, "✓", () => Confirmed?.Invoke(this, EventArgs.Empty), "#D9F5DF");
-        AddButton(row, "保存到本地", () => SaveRequested?.Invoke(this, EventArgs.Empty));
-        AddButton(row, "提取文字", () => MessageBox.Show("文字识别尚未接通。", "提取文字"));
-        AddButton(row, "翻译", () => MessageBox.Show("翻译服务尚未配置。", "翻译文字"));
-        AddButton(row, "马赛克", () => MessageBox.Show("马赛克工具尚未接通。", "马赛克"));
-        AddButton(row, "箭头", () => MessageBox.Show("箭头标注即将接入。", "箭头"));
-        AddButton(row, "画圈", () => MessageBox.Show("画圈标注即将接入。", "画圈"));
-        AddButton(row, "矩形", () => MessageBox.Show("矩形标注即将接入。", "矩形"));
-        return new Border { Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(220, 223, 228)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(5), Child = row, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = .2 } };
+        var row = new WrapPanel();
+        Button Add(string label, Action? action, string? hint = null)
+        {
+            var button = new Button
+            {
+                Content = label, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(1),
+                BorderThickness = new Thickness(0), Background = Brushes.Transparent, MinWidth = 32,
+                ToolTip = hint ?? label, Cursor = Cursors.Hand, FontSize = 14
+            };
+            AutomationProperties.SetName(button, hint ?? label);
+            if (action != null) button.Click += (_, _) => action();
+            row.Children.Add(button);
+            return button;
+        }
+
+        Button? active = null;
+        foreach (var (tool, label) in new[] { (Tool.Arrow, "箭头"), (Tool.Rectangle, "矩形"),
+                     (Tool.Ellipse, "画圈"), (Tool.Mosaic, "马赛克") })
+        {
+            var button = Add(label, null);
+            button.Click += (_, _) =>
+            {
+                if (active != null) active.Background = Brushes.Transparent;
+                active = button;
+                active.Background = Brushes.LightSkyBlue;
+                _tool = tool;
+                _canvas.Cursor = Cursors.Cross;
+            };
+        }
+        Add("提取文字", () => ReadText(false));
+        Add("翻译", () => ReadText(true));
+        Add("保存到本地", () => Finish(true));
+        Add("×", Close, "放弃截图 (Esc)").Foreground = Brushes.Firebrick;
+        Add("✓", () => Finish(false), "复制图片到剪贴板").Background = Brushes.PaleGreen;
+        return new Border
+        {
+            Background = Brushes.White, BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7), Padding = new Thickness(4), Child = row,
+            Visibility = Visibility.Collapsed, Effect = new System.Windows.Media.Effects.DropShadowEffect
+                { BlurRadius = 10, ShadowDepth = 2, Opacity = .25 }
+        };
     }
 
-    private static void AddButton(Panel panel, string label, Action action, string? background = null)
+    private static void Place(FrameworkElement element, Rect rect)
     {
-        var button = new Button { Content = label, Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(2), BorderThickness = new Thickness(0), Background = background is null ? Brushes.Transparent : (Brush)new BrushConverter().ConvertFromString(background)! };
-        button.Click += (_, _) => action();
-        panel.Children.Add(button);
+        Canvas.SetLeft(element, rect.X);
+        Canvas.SetTop(element, rect.Y);
+        element.Width = rect.Width;
+        element.Height = rect.Height;
+        element.Visibility = Visibility.Visible;
     }
 
-    public void SetSelection(Rect rect)
+    private void Drag(Point end, bool finish)
     {
-        _selected = true;
-        _selectedRect = rect;
-        _selection.Visibility = Visibility.Visible;
-        Canvas.SetLeft(_selection, rect.X); Canvas.SetTop(_selection, rect.Y);
-        _selection.Width = rect.Width; _selection.Height = rect.Height;
-        _toolbar.Visibility = Visibility.Visible;
-        _toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var x = Math.Clamp(rect.Left, 0, Math.Max(0, ActualWidth - _toolbar.DesiredSize.Width));
-        var below = rect.Bottom + 8;
-        var y = below + _toolbar.DesiredSize.Height <= ActualHeight ? below : Math.Max(0, rect.Top - _toolbar.DesiredSize.Height - 8);
-        Canvas.SetLeft(_toolbar, x); Canvas.SetTop(_toolbar, y);
-        Cursor = Cursors.Arrow;
+        if (_start is not Point start) return;
+        if (_selection != null)
+        {
+            _selection.Preview(_tool!.Value, start, end);
+            if (finish) _selection.Commit();
+        }
+        else
+        {
+            var view = _canvas.RenderSize;
+            var rect = Rect.Intersect(new Rect(start, end), new Rect(view));
+            Place(_frame, rect);
+            if (finish && rect.Width >= 3 && rect.Height >= 3)
+            {
+                _selection = new SelectionImage(_screen, view, rect);
+                _image.Source = _selection.Image;
+                Place(_image, _selection.Area);
+                Place(_frame, _selection.Area);
+                _canvas.Cursor = Cursors.Arrow;
+                _toolbar.MaxWidth = view.Width;
+                _toolbar.Visibility = Visibility.Visible;
+                _toolbar.Measure(view);
+                var size = _toolbar.DesiredSize;
+                var below = rect.Bottom + 8;
+                Canvas.SetLeft(_toolbar, Math.Clamp(rect.Left, 0, Math.Max(0, view.Width - size.Width)));
+                Canvas.SetTop(_toolbar, below + size.Height <= view.Height ? below : Math.Max(0, rect.Top - size.Height - 8));
+            }
+        }
+        if (finish)
+        {
+            _start = null;
+            _canvas.ReleaseMouseCapture();
+        }
     }
 
-    private void OnMouseDown(object sender, MouseButtonEventArgs e)
+    private void Finish(bool save)
     {
-        if (_selected) return;
-        _start = e.GetPosition(_canvas); _dragging = true; _selection.Visibility = Visibility.Visible; CaptureMouse();
+        try
+        {
+            if (save)
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Filter = "PNG 图片|*.png|JPEG 图片|*.jpg;*.jpeg", FileName = "截图",
+                    AddExtension = true, OverwritePrompt = true
+                };
+                if (dialog.ShowDialog(this) != true) return;
+                using var buffer = new MemoryStream();
+                Encode(_selection!.Render(), dialog.FileName, buffer);
+                File.WriteAllBytes(dialog.FileName, buffer.ToArray());
+            }
+            else Clipboard.SetImage(_selection!.Render());
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, save ? "保存失败" : "复制失败");
+        }
     }
 
-    private void OnMouseMove(object sender, MouseEventArgs e)
+    internal static void Encode(BitmapSource image, string name, Stream stream)
     {
-        if (!_dragging) return;
-        var p = e.GetPosition(_canvas);
-        Canvas.SetLeft(_selection, Math.Min(_start.X, p.X)); Canvas.SetTop(_selection, Math.Min(_start.Y, p.Y));
-        _selection.Width = Math.Abs(p.X - _start.X); _selection.Height = Math.Abs(p.Y - _start.Y);
+        BitmapEncoder encoder = System.IO.Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => new JpegBitmapEncoder { QualityLevel = 95 },
+            ".png" => new PngBitmapEncoder(),
+            _ => throw new ArgumentException("请选择 .png、.jpg 或 .jpeg 文件名。")
+        };
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        encoder.Save(stream);
     }
 
-    private void OnMouseUp(object sender, MouseButtonEventArgs e)
+    private async void ReadText(bool translate)
     {
-        if (!_dragging) return;
-        _dragging = false; ReleaseMouseCapture();
-        var end = e.GetPosition(_canvas);
-        var rect = new Rect(Math.Min(_start.X, end.X), Math.Min(_start.Y, end.Y), Math.Abs(end.X - _start.X), Math.Abs(end.Y - _start.Y));
-        if (rect.Width >= 3 && rect.Height >= 3) SelectionMade?.Invoke(this, rect);
-        else { _selection.Visibility = Visibility.Collapsed; }
+        _toolbar.IsEnabled = _canvas.IsEnabled = false;
+        Cursor = Cursors.Wait;
+        try
+        {
+            var text = await TextWindow.Recognize(_selection!.Render());
+            if (!IsVisible) return;
+            if (string.IsNullOrWhiteSpace(text)) MessageBox.Show(this, "未识别到文字，请检查选区及 Windows OCR 语言包。", "提取文字");
+            else new TextWindow(text, translate) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            if (IsVisible) MessageBox.Show(this, ex.Message, "提取文字失败");
+        }
+        finally
+        {
+            Cursor = Cursors.Arrow;
+            _toolbar.IsEnabled = _canvas.IsEnabled = true;
+        }
     }
 }
