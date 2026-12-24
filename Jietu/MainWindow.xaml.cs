@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private const uint VkA = 0x41;
     private HwndSource? _source;
     private BitmapSource? _capture;
+    private CaptureWindow? _captureWindow;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -58,7 +59,14 @@ public partial class MainWindow : Window
             stream.Position = 0;
             _capture = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             var overlay = new CaptureWindow(_capture);
-            overlay.SelectionMade += (_, rect) => ShowEditor(Crop(_capture, rect));
+            _captureWindow = overlay;
+            overlay.SelectionMade += (_, rect) =>
+            {
+                _capture = Crop(_capture!, rect);
+                overlay.SetSelection(rect);
+            };
+            overlay.Confirmed += (_, _) => CopyCapture();
+            overlay.SaveRequested += (_, _) => SaveCapture();
             overlay.Cancelled += (_, _) => Show();
             overlay.Show();
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -129,19 +137,27 @@ public partial class MainWindow : Window
 
     private void Copy_Click(object sender, RoutedEventArgs e)
     {
+        CopyCapture();
+    }
+    private void CopyCapture()
+    {
         if (_capture is null) return;
-        Clipboard.SetImage(RenderEditor()); EditorPanel.Visibility = Visibility.Collapsed; Hide();
+        Clipboard.SetImage(_capture);
+        _captureWindow?.Close(); _captureWindow = null; _capture = null; Show(); Activate();
     }
     private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        SaveCapture();
+    }
+    private void SaveCapture()
     {
         if (_capture is null) return;
         var dialog = new SaveFileDialog { Filter = "PNG 图片|*.png|JPEG 图片|*.jpg", FileName = "截图.png", DefaultExt = ".png" };
         if (dialog.ShowDialog() != true) return;
-        var image = RenderEditor();
         BitmapEncoder encoder = System.IO.Path.GetExtension(dialog.FileName).Equals(".jpg", StringComparison.OrdinalIgnoreCase) ? new JpegBitmapEncoder() : new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
+        encoder.Frames.Add(BitmapFrame.Create(_capture));
         using var file = File.Create(dialog.FileName); encoder.Save(file);
-        EditorPanel.Visibility = Visibility.Collapsed; Hide();
+        _captureWindow?.Close(); _captureWindow = null; _capture = null; Show(); Activate();
     }
     private BitmapSource RenderEditor()
     {
