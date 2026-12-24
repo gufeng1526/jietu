@@ -9,13 +9,13 @@ internal enum Tool { Arrow, Rectangle, Ellipse, Mosaic }
 internal sealed class SelectionImage
 {
     private readonly DrawingGroup _drawing = new();
-    private readonly Rect _bounds;
+    private Rect _bounds;
     private readonly Pen _pen;
     private BitmapSource? _mosaic;
     private Drawing? _preview;
 
     public DrawingImage Image { get; }
-    public Rect Area { get; }
+    public Rect Area { get; private set; }
     private readonly double _sx, _sy;
 
     public SelectionImage(BitmapSource screen, Size view, Rect selection)
@@ -29,6 +29,24 @@ internal sealed class SelectionImage
         _drawing.ClipGeometry = new RectangleGeometry(_bounds);
         _drawing.Children.Add(new ImageDrawing(new CroppedBitmap(screen, crop), _bounds));
         Image = new DrawingImage(_drawing);
+    }
+
+    public void Resize(BitmapSource screen, Rect selection)
+    {
+        var oldArea = Area;
+        var oldImage = Render();
+        var crop = Pixels(selection, _sx, _sy, screen.PixelWidth, screen.PixelHeight);
+        Area = new Rect(crop.X / _sx, crop.Y / _sy, crop.Width / _sx, crop.Height / _sy);
+        _bounds = new Rect(0, 0, crop.Width, crop.Height);
+        _drawing.Children.Clear();
+        _drawing.ClipGeometry = new RectangleGeometry(_bounds);
+        _drawing.Children.Add(new ImageDrawing(new CroppedBitmap(screen, crop), _bounds));
+
+        var offset = new Vector((oldArea.X - Area.X) * _sx, (oldArea.Y - Area.Y) * _sy);
+        _drawing.Children.Add(new ImageDrawing(oldImage,
+            new Rect(offset.X, offset.Y, oldImage.PixelWidth, oldImage.PixelHeight)));
+        _mosaic = null;
+        _preview = null;
     }
 
     private static Int32Rect Pixels(Rect r, double sx, double sy, int width, int height)

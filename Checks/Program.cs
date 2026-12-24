@@ -54,6 +54,10 @@ static class Program
                 var plain = selection.Render();
                 Check(plain.PixelWidth == 540 && plain.PixelHeight == 300 && Pixel(plain, 2, 200) == 0 &&
                     Pixel(plain, 3, 200) == 0xffffff, "150% DPI crop and native pixels");
+                var adjustable = new SelectionImage(source, new Size(400, 240), new Rect(20, 20, 360, 200));
+                adjustable.Resize(source, new Rect(20, 20, 240, 180));
+                Check(adjustable.Render().PixelWidth == 360 && adjustable.Render().PixelHeight == 270,
+                    "resize selection after capture");
                 var recognized = await TextWindow.Recognize(plain);
                 Console.WriteLine("OCR [" + recognized + "]");
                 var compact = recognized.Replace(" ", "");
@@ -119,10 +123,13 @@ static class Program
                 Check(TextWindow.ShouldAutoTranslate(false, "中文") == false &&
                     TextWindow.ShouldAutoTranslate(true, "") == false &&
                     TextWindow.ShouldAutoTranslate(true, "中文"), "one-click translation gate");
-                var review = new TextWindow("中文", true);
-                var panel = (DockPanel)review.Content;
-                var editor = panel.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
-                var send = panel.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().Last();
+                var review = new TextWindow(source, "中文", true);
+                var root = (Grid)review.Content;
+                var content = (Grid)root.Children[1];
+                var ocrRight = (Grid)content.Children[1];
+                var editor = ocrRight.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
+                var actions = ocrRight.Children.OfType<WrapPanel>().Single();
+                var send = actions.Children.OfType<Button>().Single(b => b.Content.ToString() == "重新翻译");
                 Check(send.Content.ToString() == "重新翻译", "online translation button");
                 editor.Text = "Sample text";
                 Check(send.Content.ToString() == "重新翻译", "edited target");
@@ -146,8 +153,9 @@ static class Program
                 overlay.UpdateLayout();
                 Check(Canvas.GetLeft(toolbar) + toolbar.ActualWidth <= grid.ActualWidth + 1 &&
                     Canvas.GetTop(toolbar) + toolbar.ActualHeight <= grid.ActualHeight - 80, "edge toolbar");
-                void Click(string label) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
-                    .Single(b => Equals(b.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Button FindButton(string label) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
+                    .Single(b => b.Content is StackPanel stack && stack.Children.OfType<TextBlock>().Any(t => t.Text == label));
+                void Click(string label) => FindButton(label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var handle = new WindowInteropHelper(overlay).Handle;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
                 var cancelled = false;
@@ -159,14 +167,14 @@ static class Program
                     timer.Stop();
                 };
                 timer.Start();
-                Click("保存到本地");
+                Click("保存");
                 timer.Stop();
                 Click("箭头");
                 type.GetField("_start", flags)!.SetValue(overlay, new Point(510, 290));
                 type.GetMethod("Drag", flags)!.Invoke(overlay, new object[] { new Point(570, 290), true });
                 var kept = (SelectionImage)type.GetField("_selection", flags)!.GetValue(overlay)!;
                 Check(cancelled && overlay.IsVisible && Pixel(kept.Render(), 36, 10) == 0xff0000, "cancel Save As and draw again");
-                Click("×");
+                Click("取消");
                 Check(!overlay.IsVisible, "discard via toolbar");
                 var test = new CaptureWindow(source, windows)
                 {

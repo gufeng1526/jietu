@@ -4,6 +4,7 @@ using System.Threading;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.Graphics.Imaging;
@@ -13,105 +14,163 @@ namespace Jietu;
 
 internal sealed class TextWindow : Window
 {
-    public TextWindow(string text, bool translate)
+    public TextWindow(BitmapSource image, string text, bool autoTranslate)
     {
-        Title = translate ? "在线翻译" : "提取文字";
-        Width = 490;
-        Height = translate ? 460 : 340;
-        MaxWidth = SystemParameters.WorkArea.Width;
-        MaxHeight = SystemParameters.WorkArea.Height;
+        Title = autoTranslate ? "截图翻译" : "截图文字识别";
+        Width = 920;
+        Height = 600;
+        MinWidth = 720;
+        MinHeight = 440;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = new SolidColorBrush(Color.FromRgb(248, 250, 252));
+
+        var root = new Grid { Margin = new Thickness(18) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        heading.Children.Add(new TextBlock
+        {
+            Text = autoTranslate ? "截图翻译" : "提取截图中的文字",
+            FontSize = 22, FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(17, 24, 39))
+        });
+        heading.Children.Add(new TextBlock
+        {
+            Text = "左侧是截图预览，右侧文字可以直接修改、复制或翻译。",
+            Margin = new Thickness(0, 4, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(107, 114, 128))
+        });
+        Grid.SetRow(heading, 0);
+        root.Children.Add(heading);
+
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+        content.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+        content.ColumnDefinitions[1].Width = new GridLength(1.1, GridUnitType.Star);
+
+        var preview = new Border
+        {
+            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(10),
+            Child = new Image { Source = image, Stretch = Stretch.Uniform }
+        };
+        Grid.SetColumn(preview, 0);
+        content.Children.Add(preview);
+
+        var right = new Grid { Margin = new Thickness(16, 0, 0, 0) };
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(.7, GridUnitType.Star) });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        TextBlock Label(string value) => new()
+        {
+            Text = value, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6),
+            Foreground = new SolidColorBrush(Color.FromRgb(55, 65, 81))
+        };
+        var originalLabel = Label("识别文字（可编辑）");
+        Grid.SetRow(originalLabel, 0);
+        right.Children.Add(originalLabel);
+
         var editor = new TextBox
         {
             Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(8), FontSize = 16
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), FontSize = 16,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)), BorderThickness = new Thickness(1),
+            Background = Brushes.White
         };
-        var panel = new DockPanel { Margin = new Thickness(12) };
-        var row = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(row, Dock.Bottom);
-        panel.Children.Add(row);
-        Button Add(string label, Action action)
-        {
-            var button = new Button { Content = label, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(4, 8, 0, 0) };
-            button.Click += (_, _) =>
-            {
-                try { action(); }
-                catch (Exception ex) { MessageBox.Show(this, ex.Message, "操作失败"); }
-            };
-            row.Children.Add(button);
-            return button;
-        }
-
-        Add("返回截图", Close).IsCancel = true;
-        var copy = Add("复制文字", () => Clipboard.SetText(editor.Text));
-        Button? send = null;
         var result = new TextBox
         {
             IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(8), FontSize = 16, Height = 145, Margin = new Thickness(0, 8, 0, 0)
+            Padding = new Thickness(12), FontSize = 16, BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+            BorderThickness = new Thickness(1), Background = new SolidColorBrush(Color.FromRgb(248, 250, 252))
         };
-        var languages = string.Join("、", OcrEngine.AvailableRecognizerLanguages.Select(l => l.DisplayName));
-        var info = new TextBlock
-        {
-            Text = (string.IsNullOrWhiteSpace(text) ? "未识别到文字。可手动输入。\n" : "") +
-                $"本机 OCR 已安装 {languages}。缺少所需语言时，请在 Windows 设置 → 时间和语言中安装对应 OCR 组件。",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
-        };
-        DockPanel.SetDock(info, Dock.Top);
-        panel.Children.Add(info);
-        if (translate)
-        {
-            var notice = new TextBlock
-            {
-                Text = "点击“在线翻译”后只发送下方 OCR 文字到 MyMemory，不上传截图。原文可修改，修改后点击“重新翻译”。",
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
-            };
-            DockPanel.SetDock(notice, Dock.Top);
-            panel.Children.Add(notice);
-            DockPanel.SetDock(result, Dock.Bottom);
-            panel.Children.Add(result);
-            var caption = new TextBlock { Text = "译文", Margin = new Thickness(0, 8, 0, 0) };
-            DockPanel.SetDock(caption, Dock.Bottom);
-            panel.Children.Add(caption);
-            var cancel = new CancellationTokenSource();
-            Closed += (_, _) => { cancel.Cancel(); cancel.Dispose(); };
-            async void TranslateNow()
-            {
-                var requestText = editor.Text.Trim();
-                if (string.IsNullOrWhiteSpace(requestText))
-                {
-                    result.Text = "没有可翻译的文字。";
-                    Update();
-                    return;
-                }
-                editor.IsReadOnly = true;
-                send!.IsEnabled = false;
-                result.Text = "正在翻译…";
-                try
-                {
-                    var translated = await Translate(requestText, cancel.Token);
-                    if (editor.Text.Trim() == requestText) result.Text = translated;
-                }
-                catch (OperationCanceledException) { result.Text = "翻译超时，请检查网络后重试。"; }
-                catch (Exception ex) { result.Text = "翻译失败，请检查网络或稍后重试。\n" + ex.Message; }
-                finally { editor.IsReadOnly = false; Update(); }
-            }
-            send = Add("重新翻译", TranslateNow);
-            Loaded += (_, _) => TranslateNow();
-        }
+        Grid.SetRow(editor, 1);
+        right.Children.Add(editor);
+        var resultLabel = Label("翻译结果");
+        resultLabel.Margin = new Thickness(0, 14, 0, 6);
+        Grid.SetRow(resultLabel, 2);
+        right.Children.Add(resultLabel);
+        Grid.SetRow(result, 3);
+        right.Children.Add(result);
 
-        void Update()
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var copy = MakeButton("复制全文", Brushes.White, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        var translate = MakeButton(autoTranslate ? "重新翻译" : "翻译原文", new SolidColorBrush(Color.FromRgb(37, 99, 235)), Brushes.White);
+        var back = MakeButton("返回截图", Brushes.White, new SolidColorBrush(Color.FromRgb(75, 85, 99)));
+        actions.Children.Add(copy);
+        actions.Children.Add(translate);
+        actions.Children.Add(back);
+        Grid.SetRow(actions, 4);
+        right.Children.Add(actions);
+        Grid.SetColumn(right, 1);
+        content.Children.Add(right);
+        Grid.SetRow(content, 1);
+        root.Children.Add(content);
+
+        var footer = new TextBlock
         {
-            copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
-            if (send == null) return;
-            send.IsEnabled = copy.IsEnabled;
-            send.Content = "重新翻译";
+            Text = "OCR 在本机完成。只有点击翻译时才会发送文字，不会上传截图。",
+            Foreground = new SolidColorBrush(Color.FromRgb(107, 114, 128)), FontSize = 12, Margin = new Thickness(0, 12, 0, 0)
+        };
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+        Content = root;
+
+        var languages = string.Join("、", OcrEngine.AvailableRecognizerLanguages.Select(l => l.DisplayName));
+        ToolTipService.SetToolTip(originalLabel, $"本机 OCR 语言：{languages}");
+        copy.Click += (_, _) => Clipboard.SetText(editor.Text);
+        back.Click += (_, _) => Close();
+        var cancel = new CancellationTokenSource();
+        Closed += (_, _) => cancel.Cancel();
+        async void TranslateNow()
+        {
+            var requestText = editor.Text.Trim();
+            if (string.IsNullOrWhiteSpace(requestText))
+            {
+                result.Text = "没有可翻译的文字。";
+                translate.IsEnabled = false;
+                return;
+            }
+            editor.IsReadOnly = true;
+            translate.IsEnabled = false;
+            result.Text = "正在翻译…";
+            try
+            {
+                var translated = await Translate(requestText, cancel.Token);
+                if (editor.Text.Trim() == requestText) result.Text = translated;
+            }
+            catch (OperationCanceledException) { result.Text = "翻译超时，请检查网络后重试。"; }
+            catch (Exception ex) { result.Text = "翻译失败，请检查网络或稍后重试。\n" + ex.Message; }
+            finally { editor.IsReadOnly = false; translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text); }
         }
-        editor.TextChanged += (_, _) => { result.Clear(); Update(); };
-        Update();
-        panel.Children.Add(editor);
-        Content = panel;
-        Loaded += (_, _) => editor.Focus();
+        editor.TextChanged += (_, _) =>
+        {
+            result.Clear();
+            copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
+            translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
+        };
+        copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
+        translate.IsEnabled = copy.IsEnabled;
+        Loaded += (_, _) =>
+        {
+            editor.Focus();
+            if (autoTranslate) TranslateNow();
+        };
+    }
+
+    private static Button MakeButton(string label, Brush background, Brush foreground)
+    {
+        var button = new Button
+        {
+            Content = label, Background = background, Foreground = foreground, BorderBrush = foreground,
+            BorderThickness = new Thickness(1), Padding = new Thickness(14, 8, 14, 8),
+            Margin = new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, FontSize = 13
+        };
+        return button;
     }
 
     private static bool EnglishTarget(string text) =>
