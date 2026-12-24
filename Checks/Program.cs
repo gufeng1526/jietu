@@ -209,7 +209,11 @@ static class Program
                 var right = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
                     0, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent };
                 bar.RaiseEvent(right);
-                Check(right.Handled && !test.IsVisible && !test.Completed, "right click cancels on toolbar");
+                var rightUp = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                    0, System.Windows.Input.MouseButton.Right) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseUpEvent };
+                bar.RaiseEvent(rightUp);
+                app.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                Check(right.Handled && rightUp.Handled && !test.IsVisible && !test.Completed, "right click cancels on toolbar");
                 app.Shutdown(0);
             }
             catch (Exception ex)

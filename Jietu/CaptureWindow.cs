@@ -31,6 +31,7 @@ internal sealed class CaptureWindow : Window
     private Rect _highlight = Rect.Empty;
     private long _pressed;
     private bool _manual;
+    private bool _rightCancelPending;
     internal bool Completed { get; private set; }
 
     public CaptureWindow(BitmapSource screen, IReadOnlyList<Rect>? windows = null)
@@ -63,11 +64,17 @@ internal sealed class CaptureWindow : Window
         Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, shade, _canvas,
             new Canvas { Children = { _toolbar } } } };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        PreviewMouseDown += (_, e) =>
+        PreviewMouseRightButtonDown += (_, e) =>
         {
-            if (e.ChangedButton != MouseButton.Right) return;
             e.Handled = true;
-            Close();
+            _rightCancelPending = true;
+        };
+        PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (!_rightCancelPending) return;
+            _rightCancelPending = false;
+            Dispatcher.BeginInvoke(Close, System.Windows.Threading.DispatcherPriority.Input);
         };
 
         void Highlight(Point point)
@@ -248,15 +255,15 @@ internal sealed class CaptureWindow : Window
         _ => Cursors.Arrow
     };
 
-    private void UpdateSelectionVisuals()
+    private void UpdateSelectionVisuals(Rect? visibleArea = null)
     {
         if (_selection == null) return;
-        Place(_image, _selection.Area);
-        Place(_frame, _selection.Area);
-        UpdateShade(_selection.Area);
+        var area = visibleArea ?? _selection.Area;
+        Place(_image, area);
+        Place(_frame, area);
+        UpdateShade(area);
         _frame.Stroke = Brushes.DodgerBlue;
         _frame.StrokeThickness = 2;
-        var area = _selection.Area;
         var size = 10d;
         foreach (var (handle, marker) in _handles)
         {
@@ -310,31 +317,32 @@ internal sealed class CaptureWindow : Window
             ? below : Math.Max(8, Math.Min(area.Top - size.Height - 10, view.Height - size.Height - 80)));
     }
 
-    private void ResizeSelection(Point point)
+    private void ResizeSelection(Point point, bool finish)
     {
         if (_selection == null) return;
         var view = _canvas.RenderSize;
-        var area = _resizeStartArea;
+        var startArea = _resizeStartArea;
         var dx = point.X - _resizeStartPoint.X;
         var dy = point.Y - _resizeStartPoint.Y;
         const double minimum = 12;
-        var left = area.Left;
-        var top = area.Top;
-        var right = area.Right;
-        var bottom = area.Bottom;
+        var left = startArea.Left;
+        var top = startArea.Top;
+        var right = startArea.Right;
+        var bottom = startArea.Bottom;
         if (_resizeHandle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft)
-            left = Math.Clamp(area.Left + dx, 0, right - minimum);
+            left = Math.Clamp(startArea.Left + dx, 0, right - minimum);
         if (_resizeHandle is ResizeHandle.Right or ResizeHandle.TopRight or ResizeHandle.BottomRight)
-            right = Math.Clamp(area.Right + dx, left + minimum, view.Width);
+            right = Math.Clamp(startArea.Right + dx, left + minimum, view.Width);
         if (_resizeHandle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight)
-            top = Math.Clamp(area.Top + dy, 0, bottom - minimum);
+            top = Math.Clamp(startArea.Top + dy, 0, bottom - minimum);
         if (_resizeHandle is ResizeHandle.Bottom or ResizeHandle.BottomLeft or ResizeHandle.BottomRight)
-            bottom = Math.Clamp(area.Bottom + dy, top + minimum, view.Height);
-        _selection.Resize(_screen, new Rect(new Point(left, top), new Point(right, bottom)));
-        UpdateSelectionVisuals();
+            bottom = Math.Clamp(startArea.Bottom + dy, top + minimum, view.Height);
+        var next = new Rect(new Point(left, top), new Point(right, bottom));
+        if (finish) _selection.Resize(_screen, next);
+        UpdateSelectionVisuals(finish ? null : next);
     }
 
-    private void MoveSelection(Point point)
+    private void MoveSelection(Point point, bool finish)
     {
         if (_selection == null) return;
         var view = _canvas.RenderSize;
@@ -343,8 +351,9 @@ internal sealed class CaptureWindow : Window
         var dy = point.Y - _resizeStartPoint.Y;
         var left = Math.Clamp(area.Left + dx, 0, Math.Max(0, view.Width - area.Width));
         var top = Math.Clamp(area.Top + dy, 0, Math.Max(0, view.Height - area.Height));
-        _selection.Move(_screen, new Rect(left, top, area.Width, area.Height));
-        UpdateSelectionVisuals();
+        var next = new Rect(left, top, area.Width, area.Height);
+        if (finish) _selection.Move(_screen, next);
+        UpdateSelectionVisuals(finish ? null : next);
     }
 
     internal static bool IsClick(Point start, Point end, long elapsed) =>
@@ -357,11 +366,11 @@ internal sealed class CaptureWindow : Window
         {
             if (_resizeHandle == ResizeHandle.Move)
             {
-                MoveSelection(end);
+                MoveSelection(end, finish);
             }
             else if (_resizeHandle != ResizeHandle.None)
             {
-                ResizeSelection(end);
+                ResizeSelection(end, finish);
             }
             else if (_tool is Tool tool)
             {
