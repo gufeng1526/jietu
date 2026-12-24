@@ -22,7 +22,6 @@ internal sealed class CaptureWindow : Window
     private readonly Rectangle _frame = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 2, IsHitTestVisible = false };
     private readonly Dictionary<ResizeHandle, Rectangle> _handles = new();
     private readonly Border _toolbar;
-    private readonly TextBlock _sizeText = new() { Foreground = new SolidColorBrush(Color.FromRgb(107, 114, 128)), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private SelectionImage? _selection;
     private Point? _start;
     private Point _resizeStartPoint;
@@ -142,31 +141,30 @@ internal sealed class CaptureWindow : Window
         buttonStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
         buttonStyle.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Color.FromRgb(31, 41, 55))));
         buttonStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-        buttonStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 6, 9, 6)));
-        buttonStyle.Setters.Add(new Setter(Control.MarginProperty, new Thickness(2, 0, 2, 0)));
-        buttonStyle.Setters.Add(new Setter(Control.FontSizeProperty, 13d));
+        buttonStyle.Setters.Add(new Setter(Control.WidthProperty, 48d));
+        buttonStyle.Setters.Add(new Setter(Control.HeightProperty, 48d));
+        buttonStyle.Setters.Add(new Setter(Control.MarginProperty, new Thickness(2)));
+        buttonStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Center));
+        buttonStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
         buttonStyle.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
         var hover = new Trigger { Property = Button.IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(239, 246, 255))));
         buttonStyle.Triggers.Add(hover);
 
-        Button Add(string icon, string label, Action? action, string? hint = null)
+        Button Add(string icon, Action? action, string hint, Brush? foreground = null)
         {
             var button = new Button
             {
-                Content = new StackPanel
+                Content = new TextBlock
                 {
-                    Orientation = Orientation.Horizontal,
-                    Children =
-                    {
-                        new TextBlock { Text = icon, FontSize = 15, Margin = new Thickness(0, 0, 5, 0),
-                            VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }
-                    }
+                    Text = icon, FontSize = icon == "Aa" ? 15 : 22,
+                    FontFamily = new FontFamily("Segoe UI Symbol"),
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
                 },
-                Style = buttonStyle, MinWidth = 58, ToolTip = hint ?? label
+                Style = buttonStyle, ToolTip = hint
             };
-            AutomationProperties.SetName(button, hint ?? label);
+            if (foreground != null) button.Foreground = foreground;
+            AutomationProperties.SetName(button, hint);
             if (action != null) button.Click += (_, _) => action();
             row.Children.Add(button);
             return button;
@@ -174,16 +172,15 @@ internal sealed class CaptureWindow : Window
 
         void Separator()
         {
-            row.Children.Add(new Border { Width = 1, Height = 26, Background = new SolidColorBrush(Color.FromRgb(229, 231, 235)),
-                Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new Border { Width = 1, Height = 34, Background = new SolidColorBrush(Color.FromRgb(229, 231, 235)),
+                Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
         }
 
         Button? active = null;
-        foreach (var (tool, label) in new[] { (Tool.Arrow, "箭头"), (Tool.Rectangle, "矩形"),
-                     (Tool.Ellipse, "画圈"), (Tool.Mosaic, "马赛克") })
+        foreach (var (tool, icon, hint) in new[] { (Tool.Arrow, "↗", "箭头"), (Tool.Rectangle, "▭", "矩形"),
+                     (Tool.Ellipse, "○", "画圈"), (Tool.Mosaic, "▦", "马赛克") })
         {
-            var icon = tool switch { Tool.Arrow => "↗", Tool.Rectangle => "▭", Tool.Ellipse => "○", _ => "▦" };
-            var button = Add(icon, label, null);
+            var button = Add(icon, null, hint);
             button.Click += (_, _) =>
             {
                 if (active != null) active.ClearValue(Control.BackgroundProperty);
@@ -194,14 +191,14 @@ internal sealed class CaptureWindow : Window
             };
         }
         Separator();
-        Add("Aa", "提取文字", () => ReadText(false));
-        Add("文", "翻译", () => ReadText(true));
+        Add("Aa", () => ReadText(false), "提取文字");
+        Add("文", () => ReadText(true), "翻译");
         Separator();
-        Add("↓", "保存", () => Finish(true));
-        var copy = Add("✓", "复制", () => Finish(false), "复制图片到剪贴板");
-        copy.Foreground = new SolidColorBrush(Color.FromRgb(22, 101, 52));
-        Add("×", "取消", Close, "放弃截图 (右键或 Esc)").Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-        row.Children.Insert(0, _sizeText);
+        Add("↓", () => Finish(true), "保存到本地");
+        Add("✓", () => Finish(false), "复制图片到剪贴板",
+            new SolidColorBrush(Color.FromRgb(22, 101, 52)));
+        Add("×", Close, "放弃截图 (右键或 Esc)",
+            new SolidColorBrush(Color.FromRgb(185, 28, 28)));
         return new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(248, 255, 255, 255)),
@@ -277,7 +274,6 @@ internal sealed class CaptureWindow : Window
             };
             Place(marker, new Rect(x - size / 2, y - size / 2, size, size));
         }
-        _sizeText.Text = $"{Math.Max(1, (int)Math.Round(area.Width))} × {Math.Max(1, (int)Math.Round(area.Height))}";
         LayoutToolbar(area);
     }
 

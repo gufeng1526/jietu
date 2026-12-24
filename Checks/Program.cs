@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -161,9 +162,9 @@ static class Program
                 Check(shades.Any(s => s.Visibility == Visibility.Visible), "outside selection dimmed");
                 Check(Canvas.GetLeft(toolbar) + toolbar.ActualWidth <= grid.ActualWidth + 1 &&
                     Canvas.GetTop(toolbar) + toolbar.ActualHeight <= grid.ActualHeight - 80, "edge toolbar");
-                Button FindButton(string label) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
-                    .Single(b => b.Content is StackPanel stack && stack.Children.OfType<TextBlock>().Any(t => t.Text == label));
-                void Click(string label) => FindButton(label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Button FindButton(string name) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
+                    .Single(b => AutomationProperties.GetName(b) == name);
+                void Click(string name) => FindButton(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var handle = new WindowInteropHelper(overlay).Handle;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
                 var cancelled = false;
@@ -175,14 +176,14 @@ static class Program
                     timer.Stop();
                 };
                 timer.Start();
-                Click("保存");
+                Click("保存到本地");
                 timer.Stop();
                 Click("箭头");
                 type.GetField("_start", flags)!.SetValue(overlay, new Point(510, 290));
                 type.GetMethod("Drag", flags)!.Invoke(overlay, new object[] { new Point(570, 290), true });
                 var kept = (SelectionImage)type.GetField("_selection", flags)!.GetValue(overlay)!;
                 Check(cancelled && overlay.IsVisible && Pixel(kept.Render(), 36, 10) == 0xff0000, "cancel Save As and draw again");
-                Click("取消");
+                Click("放弃截图 (右键或 Esc)");
                 Check(!overlay.IsVisible, "discard via toolbar");
                 var test = new CaptureWindow(source, windows)
                 {
