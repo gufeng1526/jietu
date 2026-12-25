@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -13,6 +14,8 @@ internal sealed class SelectionImage
     private readonly Pen _pen;
     private BitmapSource? _mosaic;
     private Drawing? _preview;
+    private Geometry? _brushMask;
+    private List<Point>? _brushPoints;
 
     public DrawingImage Image { get; }
     public Rect Area { get; private set; }
@@ -47,6 +50,8 @@ internal sealed class SelectionImage
             new Rect(offset.X, offset.Y, oldImage.PixelWidth, oldImage.PixelHeight)));
         _mosaic = null;
         _preview = null;
+        _brushMask = null;
+        _brushPoints = null;
     }
 
     public void Move(BitmapSource screen, Rect selection)
@@ -59,6 +64,8 @@ internal sealed class SelectionImage
         _drawing.Children.Add(new ImageDrawing(new CroppedBitmap(screen, crop), _bounds));
         _mosaic = null;
         _preview = null;
+        _brushMask = null;
+        _brushPoints = null;
     }
 
     private static Int32Rect Pixels(Rect r, double sx, double sy, int width, int height)
@@ -75,43 +82,107 @@ internal sealed class SelectionImage
 
     public void ClearPreview()
     {
-        if (_preview != null) _drawing.Children.Remove(_preview);
-        _preview = null;
+        RemovePreview();
+        _brushPoints = null;
     }
 
     public void Preview(Tool tool, Point start, Point end)
     {
         ClearPreview();
+        if (tool == Tool.Mosaic) return;
         var a = Local(start);
         var b = Local(end);
         var rect = new Rect(a, b);
         if (tool == Tool.Arrow ? (b - a).Length < 2 : rect.Width < 1 || rect.Height < 1) return;
 
-        if (tool == Tool.Mosaic)
+        Geometry shape = tool switch
         {
-            _mosaic ??= Pixelate();
-            var box = Pixels(rect, 1, 1, (int)_bounds.Width, (int)_bounds.Height);
-            _preview = new ImageDrawing(new CroppedBitmap(_mosaic, box),
-                new Rect(box.X, box.Y, box.Width, box.Height));
+            Tool.Rectangle => new RectangleGeometry(rect),
+            Tool.Ellipse => new EllipseGeometry(rect),
+            _ => Arrow(a, b)
+        };
+        _preview = new GeometryDrawing(null, _pen, shape);
+        _drawing.Children.Add(_preview);
+    }
+
+    public void BeginMosaicBrush(Point point, int brushSize)
+    {
+        ClearPreview();
+        _mosaic ??= Pixelate();
+        _brushPoints = new List<Point> { Local(point) };
+        UpdateMosaicBrush(brushSize);
+    }
+
+    public void ContinueMosaicBrush(Point point, int brushSize)
+    {
+        if (_brushPoints == null) return;
+        var next = Local(point);
+        if ((_brushPoints[^1] - next).LengthSquared > .25) _brushPoints.Add(next);
+        UpdateMosaicBrush(brushSize);
+    }
+
+    private void UpdateMosaicBrush(int brushSize)
+    {
+        RemovePreview();
+        if (_brushPoints == null || _mosaic == null) return;
+        if (_brushPoints.Count == 1)
+        {
+            var point = _brushPoints[0];
+            _brushMask = new EllipseGeometry(new Rect(point.X - brushSize / 2d, point.Y - brushSize / 2d,
+                brushSize, brushSize));
         }
         else
         {
-            Geometry shape = tool switch
+            var path = new StreamGeometry();
+            using (var context = path.Open())
             {
-                Tool.Rectangle => new RectangleGeometry(rect),
-                Tool.Ellipse => new EllipseGeometry(rect),
-                _ => Arrow(a, b)
+                context.BeginFigure(_brushPoints[0], false, false);
+                context.PolyLineTo(_brushPoints.GetRange(1, _brushPoints.Count - 1), true, false);
+            }
+            var pen = new Pen(Brushes.Black, brushSize)
+            {
+                StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
             };
-            _preview = new GeometryDrawing(null, _pen, shape);
+            _brushMask = path.GetWidenedPathGeometry(pen);
         }
-        _drawing.Children.Add(_preview);
+        var brush = new DrawingGroup { ClipGeometry = _brushMask };
+        brush.Children.Add(new ImageDrawing(_mosaic, _bounds));
+        _preview = brush;
+        _drawing.Children.Add(brush);
+    }
+
+    private void RemovePreview()
+    {
+        if (_preview != null) _drawing.Children.Remove(_preview);
+        _preview = null;
+        _brushMask = null;
     }
 
     public void Commit()
     {
         // 只保留打码区域，避免每次打码都留下一张全尺寸位图。
         if (_preview is ImageDrawing tile) tile.ImageSource = new WriteableBitmap((BitmapSource)tile.ImageSource);
+        else if (_preview is DrawingGroup brush && _brushMask != null)
+        {
+            var bounds = Rect.Intersect(_brushMask.Bounds, _bounds);
+            var crop = Pixels(bounds, 1, 1, (int)_bounds.Width, (int)_bounds.Height);
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.PushTransform(new TranslateTransform(-crop.X, -crop.Y));
+                dc.DrawDrawing(brush);
+                dc.Pop();
+            }
+            var tileImage = new RenderTargetBitmap(crop.Width, crop.Height, 96, 96, PixelFormats.Pbgra32);
+            tileImage.Render(visual);
+            tileImage.Freeze();
+            _drawing.Children.Remove(brush);
+            _drawing.Children.Add(new ImageDrawing(tileImage,
+                new Rect(crop.X, crop.Y, crop.Width, crop.Height)));
+        }
         _preview = null;
+        _brushMask = null;
+        _brushPoints = null;
         _mosaic = null;
     }
 

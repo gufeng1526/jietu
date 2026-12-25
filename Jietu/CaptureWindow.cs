@@ -12,7 +12,18 @@ internal sealed class CaptureWindow : Window
     private enum ResizeHandle { None, Move, Left, Top, Right, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
 
     private readonly BitmapSource _screen;
+    private readonly IReadOnlyList<Rect>? _windows;
     private readonly Canvas _canvas = new() { Background = Brushes.Transparent };
+    private readonly Canvas _toolbarCanvas = new();
+    private readonly Slider _brushSizeSlider = new()
+    {
+        Minimum = 4, Maximum = 100, Value = 24, Width = 190, TickFrequency = 1,
+        IsMoveToPointEnabled = true, Margin = new Thickness(0, 4, 0, 0)
+    };
+    private readonly TextBlock _brushSizeText = new()
+    {
+        FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+    };
     private readonly Image _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
     private readonly Rectangle[] _shadeParts = Enumerable.Range(0, 4).Select(_ => new Rectangle
     {
@@ -20,8 +31,14 @@ internal sealed class CaptureWindow : Window
         Visibility = Visibility.Collapsed
     }).ToArray();
     private readonly Rectangle _frame = new() { Stroke = Brushes.DodgerBlue, StrokeThickness = 2, IsHitTestVisible = false };
+    private readonly Ellipse _brushCursor = new()
+    {
+        Fill = Brushes.Transparent, Stroke = Brushes.DeepSkyBlue, IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed
+    };
     private readonly Dictionary<ResizeHandle, Rectangle> _handles = new();
     private readonly Border _toolbar;
+    private readonly Border _brushPanel;
     private SelectionImage? _selection;
     private Point? _start;
     private Point _resizeStartPoint;
@@ -37,6 +54,7 @@ internal sealed class CaptureWindow : Window
     public CaptureWindow(BitmapSource screen, IReadOnlyList<Rect>? windows = null)
     {
         _screen = screen;
+        _windows = windows;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -49,6 +67,7 @@ internal sealed class CaptureWindow : Window
         foreach (var part in _shadeParts) shade.Children.Add(part);
         _canvas.Children.Add(_image);
         _canvas.Children.Add(_frame);
+        _canvas.Children.Add(_brushCursor);
         foreach (var handle in Enum.GetValues<ResizeHandle>().Where(h => h != ResizeHandle.None))
         {
             var marker = new Rectangle
@@ -61,8 +80,11 @@ internal sealed class CaptureWindow : Window
             _canvas.Children.Add(marker);
         }
         _toolbar = BuildToolbar();
+        _brushPanel = BuildBrushPanel();
+        _toolbarCanvas.Children.Add(_toolbar);
+        _toolbarCanvas.Children.Add(_brushPanel);
         Content = new Grid { Children = { new Image { Source = screen, Stretch = Stretch.Fill }, shade, _canvas,
-            new Canvas { Children = { _toolbar } } } };
+            _toolbarCanvas } };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         PreviewMouseRightButtonDown += (_, e) =>
         {
@@ -77,45 +99,18 @@ internal sealed class CaptureWindow : Window
             Dispatcher.BeginInvoke(Close, System.Windows.Threading.DispatcherPriority.Input);
         };
 
-        void Highlight(Point point)
-        {
-            if (_selection != null || _start != null || windows == null) return;
-            _highlight = WindowPicker.Hit(windows, point, _canvas.RenderSize, new Size(screen.PixelWidth, screen.PixelHeight));
-            if (_highlight.IsEmpty) _frame.Visibility = Visibility.Collapsed;
-            else
-            {
-                _frame.Stroke = Brushes.OrangeRed;
-                _frame.StrokeThickness = 3;
-                Place(_frame, _highlight);
-            }
-        }
         Loaded += (_, _) => Highlight(Mouse.GetPosition(_canvas));
         _canvas.MouseLeave += (_, _) =>
         {
-            if (_start == null && _selection == null) _frame.Visibility = Visibility.Collapsed;
-        };
-        _canvas.MouseLeftButtonDown += (_, e) =>
-        {
-            var point = e.GetPosition(_canvas);
-            if (_selection != null)
+            _brushCursor.Visibility = Visibility.Collapsed;
+            if (_start == null && _selection == null)
             {
-                if (_tool == null)
-                {
-                    _resizeHandle = HitResizeHandle(point);
-                    if (_resizeHandle == ResizeHandle.None && _selection.Area.Contains(point))
-                        _resizeHandle = ResizeHandle.Move;
-                    if (_resizeHandle == ResizeHandle.None) return;
-                    _resizeStartPoint = point;
-                    _resizeStartArea = _selection.Area;
-                }
-                else if (!_selection.Area.Contains(point)) return;
+                _highlight = Rect.Empty;
+                _frame.Visibility = Visibility.Collapsed;
+                ClearShade();
             }
-            Highlight(point);
-            if (!_canvas.CaptureMouse()) return;
-            _start = point;
-            _pressed = Environment.TickCount64;
-            _manual = false;
         };
+        _canvas.MouseLeftButtonDown += (_, e) => BeginDrag(e.GetPosition(_canvas));
         _canvas.MouseMove += (_, e) =>
         {
             if (_start == null)
@@ -127,18 +122,85 @@ internal sealed class CaptureWindow : Window
                     _canvas.Cursor = handle == ResizeHandle.None && _selection.Area.Contains(point)
                         ? Cursors.SizeAll : CursorFor(handle);
                 }
+                else if (_tool == Tool.Mosaic) UpdateBrushCursor(point);
                 else Highlight(point);
             }
-            else Drag(e.GetPosition(_canvas), false);
+            else
+            {
+                var point = e.GetPosition(_canvas);
+                Drag(point, false);
+                UpdateBrushCursor(point);
+            }
         };
-        _canvas.MouseLeftButtonUp += (_, e) => Drag(e.GetPosition(_canvas), true);
+        _canvas.MouseLeftButtonUp += (_, e) =>
+        {
+            var point = e.GetPosition(_canvas);
+            Drag(point, true);
+            UpdateBrushCursor(point);
+        };
         _canvas.LostMouseCapture += (_, _) =>
         {
             _start = null;
             _resizeHandle = ResizeHandle.None;
             _selection?.ClearPreview();
-            if (_selection == null) _frame.Visibility = Visibility.Collapsed;
+            if (_selection != null) UpdateSelectionVisuals();
+            if (_selection == null)
+            {
+                _highlight = Rect.Empty;
+                _frame.Visibility = Visibility.Collapsed;
+                ClearShade();
+            }
         };
+    }
+
+    private void BeginDrag(Point point)
+    {
+        if (_selection != null)
+        {
+            if (_tool == null)
+            {
+                _resizeHandle = HitResizeHandle(point);
+                if (_resizeHandle == ResizeHandle.None && _selection.Area.Contains(point))
+                    _resizeHandle = ResizeHandle.Move;
+                if (_resizeHandle == ResizeHandle.None) return;
+                _resizeStartPoint = point;
+                _resizeStartArea = _selection.Area;
+            }
+            else if (!_selection.Area.Contains(point)) return;
+        }
+        Highlight(point);
+        _start = point;
+        _pressed = Environment.TickCount64;
+        _manual = false;
+        if (!_canvas.CaptureMouse())
+        {
+            _start = null;
+            return;
+        }
+        if (_selection == null)
+        {
+            ClearShade();
+            _frame.Visibility = Visibility.Collapsed;
+        }
+        else if (_tool == Tool.Mosaic)
+            _selection.BeginMosaicBrush(point, (int)Math.Round(_brushSizeSlider.Value));
+    }
+
+    private void Highlight(Point point)
+    {
+        if (_selection != null || _start != null || _windows == null) return;
+        _highlight = WindowPicker.Hit(_windows, point, _canvas.RenderSize,
+            new Size(_screen.PixelWidth, _screen.PixelHeight));
+        if (_highlight.IsEmpty)
+        {
+            _frame.Visibility = Visibility.Collapsed;
+            ClearShade();
+            return;
+        }
+        _frame.Stroke = Brushes.DeepSkyBlue;
+        _frame.StrokeThickness = 3;
+        Place(_frame, _highlight);
+        UpdateShade(_highlight);
     }
 
     private Border BuildToolbar()
@@ -194,7 +256,10 @@ internal sealed class CaptureWindow : Window
                 active = button;
                 active.Background = new SolidColorBrush(Color.FromRgb(219, 234, 254));
                 _tool = tool;
-                _canvas.Cursor = Cursors.Cross;
+                _brushPanel.Visibility = tool == Tool.Mosaic ? Visibility.Visible : Visibility.Collapsed;
+                _canvas.Cursor = tool == Tool.Mosaic ? Cursors.None : Cursors.Cross;
+                if (tool != Tool.Mosaic) _brushCursor.Visibility = Visibility.Collapsed;
+                if (_selection != null) LayoutToolbar(_selection.Area);
             };
         }
         Separator();
@@ -214,6 +279,49 @@ internal sealed class CaptureWindow : Window
             Visibility = Visibility.Collapsed, Effect = new System.Windows.Media.Effects.DropShadowEffect
                 { BlurRadius = 16, ShadowDepth = 3, Opacity = .22, Color = Colors.Black }
         };
+    }
+
+    private Border BuildBrushPanel()
+    {
+        _brushSizeText.Text = $"马赛克画笔 · {(int)Math.Round(_brushSizeSlider.Value)} px";
+        _brushSizeSlider.ValueChanged += (_, _) =>
+        {
+            _brushSizeText.Text = $"马赛克画笔 · {(int)Math.Round(_brushSizeSlider.Value)} px";
+            UpdateBrushCursor(Mouse.GetPosition(_canvas));
+        };
+        var content = new StackPanel();
+        content.Children.Add(_brushSizeText);
+        content.Children.Add(_brushSizeSlider);
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(248, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 7, 10, 7), Child = content,
+            Visibility = Visibility.Collapsed, Effect = new System.Windows.Media.Effects.DropShadowEffect
+                { BlurRadius = 14, ShadowDepth = 2, Opacity = .2, Color = Colors.Black }
+        };
+    }
+
+    private void UpdateBrushCursor(Point point)
+    {
+        if (_selection == null || _tool != Tool.Mosaic || !_selection.Area.Contains(point) ||
+            _canvas.RenderSize.Width <= 0 || _canvas.RenderSize.Height <= 0)
+        {
+            _brushCursor.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var sx = _screen.PixelWidth / _canvas.RenderSize.Width;
+        var sy = _screen.PixelHeight / _canvas.RenderSize.Height;
+        var diameter = _brushSizeSlider.Value;
+        var width = diameter / sx;
+        var height = diameter / sy;
+        var stroke = 1 / Math.Max(sx, sy);
+        _brushCursor.StrokeThickness = stroke;
+        _brushCursor.Width = Math.Max(.1, width - stroke);
+        _brushCursor.Height = Math.Max(.1, height - stroke);
+        Canvas.SetLeft(_brushCursor, point.X - width / 2 + stroke / 2);
+        Canvas.SetTop(_brushCursor, point.Y - height / 2 + stroke / 2);
+        _brushCursor.Visibility = Visibility.Visible;
     }
 
     private static void Place(FrameworkElement element, Rect rect)
@@ -260,6 +368,7 @@ internal sealed class CaptureWindow : Window
         if (_selection == null) return;
         var area = visibleArea ?? _selection.Area;
         Place(_image, area);
+        _image.Visibility = visibleArea.HasValue ? Visibility.Collapsed : Visibility.Visible;
         Place(_frame, area);
         UpdateShade(area);
         _frame.Stroke = Brushes.DodgerBlue;
@@ -287,13 +396,7 @@ internal sealed class CaptureWindow : Window
     private void UpdateShade(Rect area)
     {
         var view = _canvas.RenderSize;
-        var parts = new[]
-        {
-            new Rect(0, 0, view.Width, Math.Max(0, area.Top)),
-            new Rect(0, area.Bottom, view.Width, Math.Max(0, view.Height - area.Bottom)),
-            new Rect(0, area.Top, Math.Max(0, area.Left), Math.Max(0, area.Height)),
-            new Rect(area.Right, area.Top, Math.Max(0, view.Width - area.Right), Math.Max(0, area.Height))
-        };
+        var parts = ShadeAreas(area, view);
         for (var i = 0; i < _shadeParts.Length; i++)
         {
             if (parts[i].Width < 1 || parts[i].Height < 1)
@@ -305,6 +408,19 @@ internal sealed class CaptureWindow : Window
         }
     }
 
+    internal static Rect[] ShadeAreas(Rect area, Size view) =>
+    [
+        new Rect(0, 0, view.Width, Math.Max(0, area.Top)),
+        new Rect(0, area.Bottom, view.Width, Math.Max(0, view.Height - area.Bottom)),
+        new Rect(0, area.Top, Math.Max(0, area.Left), Math.Max(0, area.Height)),
+        new Rect(area.Right, area.Top, Math.Max(0, view.Width - area.Right), Math.Max(0, area.Height))
+    ];
+
+    private void ClearShade()
+    {
+        foreach (var part in _shadeParts) part.Visibility = Visibility.Collapsed;
+    }
+
     private void LayoutToolbar(Rect area)
     {
         var view = _canvas.RenderSize;
@@ -312,9 +428,20 @@ internal sealed class CaptureWindow : Window
         _toolbar.Measure(view);
         var size = _toolbar.DesiredSize;
         var below = area.Bottom + 10;
-        Canvas.SetLeft(_toolbar, Math.Clamp(area.Left, 8, Math.Max(8, view.Width - size.Width - 8)));
-        Canvas.SetTop(_toolbar, below + size.Height <= view.Height - 8
-            ? below : Math.Max(8, Math.Min(area.Top - size.Height - 10, view.Height - size.Height - 80)));
+        var left = Math.Clamp(area.Left, 8, Math.Max(8, view.Width - size.Width - 8));
+        var top = below + size.Height <= view.Height - 8
+            ? below : Math.Max(8, Math.Min(area.Top - size.Height - 10, view.Height - size.Height - 80));
+        Canvas.SetLeft(_toolbar, left);
+        Canvas.SetTop(_toolbar, top);
+        if (_brushPanel.Visibility == Visibility.Visible)
+        {
+            _brushPanel.Measure(view);
+            var panel = _brushPanel.DesiredSize;
+            var panelTop = top >= panel.Height + 8
+                ? top - panel.Height - 8 : Math.Min(view.Height - panel.Height - 8, top + size.Height + 8);
+            Canvas.SetLeft(_brushPanel, Math.Clamp(left, 8, Math.Max(8, view.Width - panel.Width - 8)));
+            Canvas.SetTop(_brushPanel, Math.Max(8, panelTop));
+        }
     }
 
     private void ResizeSelection(Point point, bool finish)
@@ -371,6 +498,11 @@ internal sealed class CaptureWindow : Window
             else if (_resizeHandle != ResizeHandle.None)
             {
                 ResizeSelection(end, finish);
+            }
+            else if (_tool == Tool.Mosaic)
+            {
+                _selection.ContinueMosaicBrush(end, (int)Math.Round(_brushSizeSlider.Value));
+                if (finish) _selection.Commit();
             }
             else if (_tool is Tool tool)
             {

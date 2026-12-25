@@ -82,13 +82,19 @@ static class Program
                 Draw(Tool.Arrow, 350, 40, 250, 40);
                 Draw(Tool.Arrow, 350, 98, 350, 38);
                 Draw(Tool.Arrow, 240, 60, 450, 200);
-                Draw(Tool.Mosaic, 80, 200, -10, 150);
                 var result = selection.Render();
                 Check(Pixel(result, 15, 20) == 0xff0000 && Pixel(result, 240, 15) == 0xff0000, "shapes");
                 Check(Pixel(result, 357, 36) == 0xff0000 && Pixel(result, 501, 39) == 0xff0000 &&
                     Pixel(result, 390, 120) == 0xff0000, "left and up arrowheads and clipped diagonal");
-                Check(Pixel(result, 0, 210) == Pixel(result, 1, 210) && Pixel(result, 92, 210) != Pixel(result, 93, 210),
-                    "mosaic and unchanged exterior");
+                var brushed = new SelectionImage(source, new Size(400, 240), new Rect(20, 20, 360, 200));
+                brushed.BeginMosaicBrush(new Point(20, 120), 30);
+                brushed.ContinueMosaicBrush(new Point(120, 120), 30);
+                brushed.Commit();
+                var mosaicBrush = brushed.Render();
+                Check(Pixel(mosaicBrush, 90, 150) == Pixel(mosaicBrush, 91, 150) &&
+                    Pixel(mosaicBrush, 250, 150) != Pixel(mosaicBrush, 251, 150) &&
+                    Pixel(mosaicBrush, 90, 205) != Pixel(mosaicBrush, 91, 205),
+                    "pixel mosaic brush follows stroke and leaves outside untouched");
                 foreach (var name in new[] { "test.png", "test.jpg", "test.JPEG" })
                 {
                     using var stream = new MemoryStream();
@@ -100,7 +106,7 @@ static class Program
                     Check((name.EndsWith("png") ? decoded is PngBitmapDecoder : decoded is JpegBitmapDecoder)
                         && image.PixelWidth == 540 && image.PixelHeight == 300
                         && ((corner & 0xff) > 220 && ((corner >> 8) & 0xff) > 220 && ((corner >> 16) & 0xff) > 220)
-                        && (Pixel(image, 15, 20) & 0xff) < 100 && Math.Abs((Pixel(image, 2, 210) & 255) - 128) < 45, name);
+                        && (Pixel(image, 15, 20) & 0xff) < 100, name);
                 }
                 var input = "Hello + &#?\r\n100%";
                 var url = TextWindow.TranslationUrl(input);
@@ -151,7 +157,8 @@ static class Program
                 var grid = (Grid)overlay.Content;
                 var toolbarCanvas = grid.Children.OfType<Canvas>()
                     .Single(c => c.Children.OfType<Border>().Any());
-                var toolbar = toolbarCanvas.Children.OfType<Border>().Single();
+                var toolbar = toolbarCanvas.Children.OfType<Border>().Single(b => b.Child is WrapPanel);
+                var brushPanel = toolbarCanvas.Children.OfType<Border>().Single(b => b.Child is StackPanel);
                 Check(toolbar.Visibility == Visibility.Collapsed, "toolbar initially hidden");
                 var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
                 var type = typeof(CaptureWindow);
@@ -160,6 +167,32 @@ static class Program
                 overlay.UpdateLayout();
                 var shades = (Rectangle[])type.GetField("_shadeParts", flags)!.GetValue(overlay)!;
                 Check(shades.Any(s => s.Visibility == Visibility.Visible), "outside selection dimmed");
+                var previewImage = (Image)type.GetField("_image", flags)!.GetValue(overlay)!;
+                type.GetMethod("UpdateSelectionVisuals", flags)!.Invoke(overlay,
+                    new object[] { new Rect(100, 40, 220, 140) });
+                Check(previewImage.Visibility == Visibility.Collapsed &&
+                    Canvas.GetLeft((Rectangle)type.GetField("_frame", flags)!.GetValue(overlay)!) == 100,
+                    "resize preview reveals current screen instead of stretching old crop");
+                type.GetMethod("UpdateSelectionVisuals", flags)!.Invoke(overlay, new object?[] { null });
+                Check(previewImage.Visibility == Visibility.Visible, "final crop returns after preview");
+                var slider = (Slider)type.GetField("_brushSizeSlider", flags)!.GetValue(overlay)!;
+                Check(slider.Minimum == 4 && slider.Maximum == 100 && !slider.IsSnapToTickEnabled &&
+                    brushPanel.Visibility == Visibility.Collapsed, "continuous mosaic brush size range");
+                var brushArea = ((SelectionImage)type.GetField("_selection", flags)!.GetValue(overlay)!).Area;
+                var brushPoint = new Point(brushArea.Left + brushArea.Width / 2, brushArea.Top + brushArea.Height / 2);
+                var brushCursor = (Ellipse)type.GetField("_brushCursor", flags)!.GetValue(overlay)!;
+                type.GetField("_tool", flags)!.SetValue(overlay, Tool.Mosaic);
+                var updateBrushCursor = type.GetMethod("UpdateBrushCursor", flags)!;
+                var pixelsPerDip = source.PixelWidth / grid.ActualWidth;
+                slider.Value = 4;
+                updateBrushCursor.Invoke(overlay, new object[] { brushPoint });
+                Check(brushCursor.Visibility == Visibility.Visible &&
+                    Math.Abs((brushCursor.Width + brushCursor.StrokeThickness) * pixelsPerDip - 4) < .1,
+                    "four-pixel brush cursor matches brush size");
+                slider.Value = 40;
+                updateBrushCursor.Invoke(overlay, new object[] { brushPoint });
+                Check(Math.Abs((brushCursor.Width + brushCursor.StrokeThickness) * pixelsPerDip - 40) < .1,
+                    "forty-pixel brush cursor matches brush size");
                 Check(Canvas.GetLeft(toolbar) + toolbar.ActualWidth <= grid.ActualWidth + 1 &&
                     Canvas.GetTop(toolbar) + toolbar.ActualHeight <= grid.ActualHeight - 80, "edge toolbar");
                 Button FindButton(string name) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
@@ -192,6 +225,68 @@ static class Program
                 };
                 test.Show();
                 test.UpdateLayout();
+                var hover = new CaptureWindow(source, new[] { new Rect(20, 20, 100, 100) })
+                {
+                    WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
+                    Topmost = false, ShowActivated = false, ShowInTaskbar = false
+                };
+                hover.Show();
+                hover.UpdateLayout();
+                var highlight = type.GetMethod("Highlight", flags)!;
+                highlight.Invoke(hover, new object[] { new Point(50, 50) });
+                var hoverFrame = (Rectangle)type.GetField("_frame", flags)!.GetValue(hover)!;
+                var hoverShade = (Rectangle[])type.GetField("_shadeParts", flags)!.GetValue(hover)!;
+                Check(((SolidColorBrush)hoverFrame.Stroke).Color == Color.FromRgb(0, 191, 255) &&
+                    hoverShade.All(s => s.Visibility == Visibility.Visible) &&
+                    hoverShade.All(s => !(Canvas.GetLeft(s) < 120 && Canvas.GetLeft(s) + s.Width > 20 &&
+                        Canvas.GetTop(s) < 120 && Canvas.GetTop(s) + s.Height > 20)),
+                    "hover window stays bright with sky-blue outline and dimmed exterior");
+                highlight.Invoke(hover, new object[] { new Point(300, 300) });
+                Check(hoverShade.All(s => s.Visibility == Visibility.Collapsed), "no window hover leaves screen bright");
+                hover.Close();
+                var clickWindow = new CaptureWindow(source, new[] { new Rect(20, 20, 100, 100) })
+                {
+                    WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
+                    Topmost = false, ShowActivated = false, ShowInTaskbar = false
+                };
+                clickWindow.Show();
+                clickWindow.UpdateLayout();
+                type.GetMethod("BeginDrag", flags)!.Invoke(clickWindow, new object[] { new Point(50, 50) });
+                var clickShades = (Rectangle[])type.GetField("_shadeParts", flags)!.GetValue(clickWindow)!;
+                Check(clickShades.All(s => s.Visibility == Visibility.Collapsed) &&
+                    (Rect)type.GetField("_highlight", flags)!.GetValue(clickWindow)! == new Rect(20, 20, 100, 100),
+                    "left press clears hover shade but keeps click target");
+                type.GetField("_start", flags)!.SetValue(clickWindow, new Point(50, 50));
+                type.GetField("_pressed", flags)!.SetValue(clickWindow, Environment.TickCount64);
+                type.GetField("_manual", flags)!.SetValue(clickWindow, false);
+                type.GetMethod("Drag", flags)!.Invoke(clickWindow, new object[] { new Point(50, 50), true });
+                var clickedWindow = (SelectionImage)type.GetField("_selection", flags)!.GetValue(clickWindow)!;
+                Check(clickedWindow.Area == new Rect(20, 20, 100, 100) &&
+                    clickShades.Any(s => s.Visibility == Visibility.Visible), "click still selects hovered window");
+                clickWindow.Close();
+                var freeDrag = new CaptureWindow(source, new[] { new Rect(20, 20, 100, 100) })
+                {
+                    WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
+                    Topmost = false, ShowActivated = false, ShowInTaskbar = false
+                };
+                freeDrag.Show();
+                freeDrag.UpdateLayout();
+                type.GetMethod("BeginDrag", flags)!.Invoke(freeDrag, new object[] { new Point(50, 50) });
+                type.GetField("_start", flags)!.SetValue(freeDrag, new Point(50, 50));
+                type.GetField("_pressed", flags)!.SetValue(freeDrag, Environment.TickCount64);
+                type.GetField("_manual", flags)!.SetValue(freeDrag, false);
+                type.GetMethod("Drag", flags)!.Invoke(freeDrag, new object[] { new Point(250, 180), false });
+                var dragShades = (Rectangle[])type.GetField("_shadeParts", flags)!.GetValue(freeDrag)!;
+                Check(dragShades.All(s => s.Visibility == Visibility.Collapsed),
+                    "manual drag stays full brightness across previous window bounds");
+                type.GetMethod("Drag", flags)!.Invoke(freeDrag, new object[] { new Point(250, 180), true });
+                var manuallySelected = (SelectionImage)type.GetField("_selection", flags)!.GetValue(freeDrag)!;
+                Check(manuallySelected.Area.Width > 100 && dragShades.Any(s => s.Visibility == Visibility.Visible),
+                    "manual drag replaces hover target and shades outside new selection");
+                freeDrag.Close();
+                var shadeAreas = CaptureWindow.ShadeAreas(new Rect(100, 50, 200, 100), new Size(600, 360));
+                Check(shadeAreas.SequenceEqual(new[] { new Rect(0, 0, 600, 50), new Rect(0, 150, 600, 210),
+                    new Rect(0, 50, 100, 100), new Rect(300, 50, 300, 100) }), "shade follows preview bounds");
                 var point = new Point(55, 50);
                 type.GetField("_highlight", flags)!.SetValue(test, new Rect(0, 30, 150, 150));
                 type.GetField("_start", flags)!.SetValue(test, point);

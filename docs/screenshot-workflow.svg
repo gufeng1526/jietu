@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="860" viewBox="0 0 1440 860" role="img" aria-labelledby="title desc">
+  <title id="title">Jietu screenshot workflow / 截图工具工作流程</title>
+  <desc id="desc">A bilingual illustration of hotkey capture, selection, annotation, OCR, translation, and export. / 展示快捷键唤起、选区、标注、文字识别、翻译和导出的中英双语示意图。</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#17243a"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#020617" flood-opacity=".24"/>
+    </filter>
+    <style>
+      .sans { font-family: 'Segoe UI', 'Microsoft YaHei', Arial, sans-serif; }
+      .muted { fill: #9fb0c7; }
+      .card { fill: #f8fafc; }
+      .dark { fill: #0f172a; }
+      .tiny { font-size: 12px; }
+      .small { font-size: 14px; }
+      .label { font-size: 17px; font-weight: 600; }
+      .sub { font-size: 12px; fill: #64748b; }
+    </style>
+  </defs>
+
+  <rect width="1440" height="860" rx="28" fill="url(#background)"/>
+  <circle cx="1290" cy="100" r="180" fill="#38bdf8" opacity=".07"/>
+  <circle cx="135" cy="760" r="240" fill="#6366f1" opacity=".06"/>
+
+  <g class="sans">
+    <text x="64" y="76" font-size="17" font-weight="700" fill="#7dd3fc" letter-spacing="2">JIETU · WINDOWS CAPTURE</text>
+    <text x="64" y="136" font-size="38" font-weight="700" fill="#f8fafc">从快捷键到可用截图</text>
+    <text x="64" y="171" font-size="19" fill="#b8c7dc">Capture, annotate, recognize, and save — in one native Windows flow.</text>
+    <rect x="64" y="202" width="1312" height="1" fill="#334155"/>
+
+    <!-- connector -->
+    <path d="M 363 510 H 390 M 693 510 H 720 M 1023 510 H 1050" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 9"/>
+    <path d="M 382 502 L 390 510 L 382 518 M 712 502 L 720 510 L 712 518 M 1042 502 L 1050 510 L 1042 518" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 1 -->
+    <g filter="url(#shadow)">
+      <rect class="card" x="64" y="244" width="299" height="490" rx="22"/>
+      <circle cx="96" cy="281" r="17" fill="url(#blue)"/>
+      <text x="96" y="287" text-anchor="middle" font-size="14" font-weight="700" fill="white">1</text>
+      <text class="dark" x="124" y="287" font-size="18" font-weight="700">唤起截图</text>
+      <text class="sub" x="124" y="309">OPEN CAPTURE</text>
+
+      <rect x="86" y="344" width="255" height="150" rx="14" fill="#eaf1fb"/>
+      <rect x="105" y="366" width="72" height="58" rx="9" fill="white" stroke="#d5dfed"/>
+      <rect x="188" y="366" width="72" height="58" rx="9" fill="white" stroke="#d5dfed"/>
+      <rect x="271" y="366" width="52" height="58" rx="9" fill="white" stroke="#d5dfed"/>
+      <text class="sans" x="141" y="401" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">Alt</text>
+      <text class="sans" x="224" y="401" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">+</text>
+      <text class="sans" x="297" y="401" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">A</text>
+      <text class="sans" x="213" y="458" text-anchor="middle" font-size="12" fill="#52627a">系统允许时也可用 Win + Shift + S</text>
+      <text class="sans" x="213" y="478" text-anchor="middle" font-size="11" fill="#52627a">Win + Shift + S when available</text>
+
+      <text class="sans dark label" x="88" y="551">后台静默 · 快捷键启动</text>
+      <text class="sans sub" x="88" y="578">Press Alt+A to capture the primary display.</text>
+      <text class="sans sub" x="88" y="600">程序在后台运行，按 Alt+A 定格主屏画面。</text>
+      <rect x="88" y="638" width="95" height="28" rx="14" fill="#e0f2fe"/>
+      <text class="sans tiny" x="135" y="656" text-anchor="middle" fill="#075985">全屏唤起</text>
+      <rect x="191" y="638" width="129" height="28" rx="14" fill="#eef2ff"/>
+      <text class="sans tiny" x="255" y="656" text-anchor="middle" fill="#4338ca">No main window</text>
+    </g>
+
+    <!-- Step 2 -->
+    <g filter="url(#shadow)">
+      <rect class="card" x="394" y="244" width="299" height="490" rx="22"/>
+      <circle cx="426" cy="281" r="17" fill="url(#blue)"/>
+      <text x="426" y="287" text-anchor="middle" font-size="14" font-weight="700" fill="white">2</text>
+      <text class="dark" x="454" y="287" font-size="18" font-weight="700">选择范围</text>
+      <text class="sub" x="454" y="309">SELECT AREA</text>
+
+      <rect x="416" y="344" width="255" height="150" rx="14" fill="#cbd5e1"/>
+      <rect x="416" y="344" width="255" height="150" rx="14" fill="#0f172a" opacity=".38"/>
+      <rect x="442" y="365" width="202" height="111" rx="8" fill="#f8fafc" stroke="#38bdf8" stroke-width="3"/>
+      <rect x="442" y="365" width="202" height="18" rx="8" fill="#dbeafe"/>
+      <circle cx="457" cy="374" r="3" fill="#38bdf8"/>
+      <rect x="458" y="395" width="67" height="61" rx="6" fill="#e2e8f0"/>
+      <rect x="536" y="395" width="91" height="9" rx="4" fill="#94a3b8"/>
+      <rect x="536" y="411" width="74" height="7" rx="3" fill="#cbd5e1"/>
+      <rect x="536" y="425" width="84" height="7" rx="3" fill="#cbd5e1"/>
+      <rect x="536" y="443" width="54" height="12" rx="6" fill="#dbeafe"/>
+      <circle cx="442" cy="365" r="4" fill="white" stroke="#0284c7" stroke-width="2"/>
+      <circle cx="644" cy="476" r="4" fill="white" stroke="#0284c7" stroke-width="2"/>
+      <text class="sans" x="543" y="462" text-anchor="middle" font-size="10" fill="#0369a1">内亮 · 外暗 / BRIGHT INSIDE</text>
+
+      <text class="sans dark label" x="418" y="551">单击选窗 · 拖动框选</text>
+      <text class="sans sub" x="418" y="578">Click a window or drag a custom rectangle.</text>
+      <text class="sans sub" x="418" y="600">松开后可移动选区，拖边或角来改大小。</text>
+      <rect x="418" y="638" width="114" height="28" rx="14" fill="#e0f2fe"/>
+      <text class="sans tiny" x="475" y="656" text-anchor="middle" fill="#075985">天蓝色边框</text>
+      <rect x="540" y="638" width="127" height="28" rx="14" fill="#f1f5f9"/>
+      <text class="sans tiny" x="603" y="656" text-anchor="middle" fill="#475569">Move + resize</text>
+    </g>
+
+    <!-- Step 3 -->
+    <g filter="url(#shadow)">
+      <rect class="card" x="724" y="244" width="299" height="490" rx="22"/>
+      <circle cx="756" cy="281" r="17" fill="url(#blue)"/>
+      <text x="756" y="287" text-anchor="middle" font-size="14" font-weight="700" fill="white">3</text>
+      <text class="dark" x="784" y="287" font-size="18" font-weight="700">标注与打码</text>
+      <text class="sub" x="784" y="309">ANNOTATE &amp; MOSAIC</text>
+
+      <rect x="746" y="344" width="255" height="150" rx="14" fill="#eaf1fb"/>
+      <rect x="765" y="375" width="217" height="86" rx="16" fill="white" stroke="#d5dfed"/>
+      <g fill="#f8fafc" stroke="#cbd5e1">
+        <rect x="778" y="387" width="42" height="62" rx="9"/>
+        <rect x="822" y="387" width="42" height="62" rx="9"/>
+        <rect x="866" y="387" width="42" height="62" rx="9"/>
+        <rect x="910" y="387" width="42" height="62" rx="9"/>
+        <rect x="954" y="387" width="20" height="62" rx="9"/>
+      </g>
+      <path d="M 789 417 L 808 398 M 803 398 H 808 V 403" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="835" y="405" width="16" height="16" fill="none" stroke="#0f172a" stroke-width="2"/>
+      <circle cx="887" cy="413" r="9" fill="none" stroke="#0f172a" stroke-width="2"/>
+      <g fill="#64748b"><rect x="919" y="400" width="6" height="6"/><rect x="927" y="400" width="6" height="6"/><rect x="935" y="400" width="6" height="6"/><rect x="919" y="408" width="6" height="6"/><rect x="927" y="408" width="6" height="6"/><rect x="935" y="408" width="6" height="6"/><rect x="919" y="416" width="6" height="6"/><rect x="927" y="416" width="6" height="6"/><rect x="935" y="416" width="6" height="6"/></g>
+      <text class="sans" x="930" y="438" text-anchor="middle" font-size="8" fill="#475569">4–100 px</text>
+      <text class="sans" x="873" y="477" text-anchor="middle" font-size="11" fill="#64748b">Arrow · Shape · Mosaic brush</text>
+
+      <text class="sans dark label" x="748" y="551">像素马赛克连续画</text>
+      <text class="sans sub" x="748" y="578">Paint with a circular, adjustable-size cursor.</text>
+      <text class="sans sub" x="748" y="600">箭头、矩形和椭圆也可直接标注。</text>
+      <rect x="748" y="638" width="105" height="28" rx="14" fill="#e0f2fe"/>
+      <text class="sans tiny" x="800" y="656" text-anchor="middle" fill="#075985">4–100 像素</text>
+      <rect x="861" y="638" width="140" height="28" rx="14" fill="#f1f5f9"/>
+      <text class="sans tiny" x="931" y="656" text-anchor="middle" fill="#475569">24 px default</text>
+    </g>
+
+    <!-- Step 4 -->
+    <g filter="url(#shadow)">
+      <rect class="card" x="1054" y="244" width="322" height="490" rx="22"/>
+      <circle cx="1086" cy="281" r="17" fill="url(#blue)"/>
+      <text x="1086" y="287" text-anchor="middle" font-size="14" font-weight="700" fill="white">4</text>
+      <text class="dark" x="1114" y="287" font-size="18" font-weight="700">识别、翻译、保存</text>
+      <text class="sub" x="1114" y="309">OCR · TRANSLATE · EXPORT</text>
+
+      <rect x="1076" y="344" width="278" height="150" rx="14" fill="#eaf1fb"/>
+      <rect x="1091" y="359" width="248" height="120" rx="10" fill="white" stroke="#d5dfed"/>
+      <rect x="1101" y="369" width="91" height="100" rx="7" fill="#dbeafe"/>
+      <rect x="1112" y="380" width="69" height="45" rx="5" fill="#bfdbfe"/>
+      <rect x="1112" y="434" width="56" height="5" rx="2" fill="#60a5fa"/>
+      <rect x="1112" y="445" width="63" height="5" rx="2" fill="#93c5fd"/>
+      <text class="sans" x="1211" y="382" font-size="10" font-weight="700" fill="#334155">识别文字 / OCR text</text>
+      <rect x="1207" y="393" width="117" height="27" rx="5" fill="#f8fafc" stroke="#dbe2ec"/>
+      <rect x="1215" y="402" width="83" height="4" rx="2" fill="#64748b"/>
+      <rect x="1215" y="410" width="68" height="4" rx="2" fill="#94a3b8"/>
+      <text class="sans" x="1211" y="438" font-size="10" font-weight="700" fill="#334155">译文 / Translation</text>
+      <rect x="1207" y="447" width="117" height="20" rx="5" fill="#f8fafc" stroke="#dbe2ec"/>
+      <rect x="1215" y="455" width="74" height="4" rx="2" fill="#38bdf8"/>
+
+      <text class="sans dark label" x="1078" y="551">本机 OCR · 程序内翻译</text>
+      <text class="sans sub" x="1078" y="578">Review and copy text, translate, then copy or save.</text>
+      <text class="sans sub" x="1078" y="600">只在点击翻译后发送文字，不上传图片。</text>
+      <rect x="1078" y="638" width="95" height="28" rx="14" fill="#dcfce7"/>
+      <text class="sans tiny" x="1125" y="656" text-anchor="middle" fill="#166534">复制剪贴板</text>
+      <rect x="1181" y="638" width="153" height="28" rx="14" fill="#f1f5f9"/>
+      <text class="sans tiny" x="1257" y="656" text-anchor="middle" fill="#475569">Save PNG / JPEG</text>
+    </g>
+
+    <text x="64" y="796" font-size="13" fill="#91a1b7">WINDOWS 10 2004+ · .NET 8 · WPF</text>
+    <text x="1376" y="796" text-anchor="end" font-size="13" fill="#91a1b7">Illustration only / 功能示意图</text>
+  </g>
+</svg>
