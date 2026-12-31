@@ -23,21 +23,21 @@ Jietu is a Windows screenshot utility built with .NET 8 and WPF. It runs in the 
 
 ## Extract and translate text
 
-- **Review first.** Choose `Aa` to recognize text locally. Compare the screenshot on the left with the editable text on the upper right. Choose **复制全文** to copy the current source text or **翻译原文** to translate it in the lower pane.
+- **Review first.** Choose `Aa` to recognize text locally. Check the editable text against the screenshot above, then choose **翻译原文** to translate it. You can collapse the preview and copy the source and translation separately.
 - **Translate directly.** Choose `文` on the toolbar. Jietu sends the recognized text immediately and displays the translation in the app. Edit the source and choose **重新翻译** to try again. Choose **返回截图** to return to the capture editor.
 
-![Text review with the screenshot on the left and editable text, translation and actions on the right](docs/text-review.png)
+![Collapsible screenshot preview above the source text and translation](docs/review-layout.png)
 
 *The source text and translation shown here are examples.*
 
-> **Privacy**　Text recognition runs locally. Translation sends the current source text to the public MyMemory service. The image stays on your device. For sensitive material, use `Aa` and remove private details before translating. Split longer passages into requests of at most 500 UTF-8 bytes each.
+> **Privacy**　Text recognition runs locally. Translation sends the current source text to the public MyMemory service. The image stays on your device. For sensitive material, use `Aa` and remove private details before translating. Long text is automatically split into requests of at most 500 UTF-8 bytes and reassembled in order.
 
 ## Requirements
 
 - Windows 10 version 2004 (build 19041) or later.
 - Building from source requires the .NET 8 SDK. You can use VS Code without installing Visual Studio.
 - Local OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) with bundled [PP-OCRv6 Medium](https://github.com/PaddlePaddle/PaddleOCR) models (Apache-2.0). Keep the output directory together. Only the Windows OCR fallback needs installed language components.
-- Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. The public service may rate-limit requests or be temporarily unavailable.
+- Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. Override the direction next to the result and click translate again if needed. The public service may rate-limit requests or be temporarily unavailable.
 
 ## Build and test
 

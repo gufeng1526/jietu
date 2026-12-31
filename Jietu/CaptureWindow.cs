@@ -584,7 +584,8 @@ internal sealed class CaptureWindow : Window
         try
         {
             var image = _selection!.Render();
-            new TextWindow(image, TextWindow.Recognize(image), translate) { Owner = this }.ShowDialog();
+            var input = _selection.ForRecognition(image);
+            new TextWindow(image, TextWindow.Recognize(input), translate) { Owner = this }.ShowDialog();
         }
         catch (Exception ex)
         {

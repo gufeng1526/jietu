@@ -212,6 +212,12 @@ internal sealed class SelectionImage
         return Rasterize(visual);
     }
 
+    internal BitmapSource ForRecognition(BitmapSource image)
+    {
+        var background = (ImageDrawing)_drawing.Children[0];
+        return OcrEdges.Clean(image, (CroppedBitmap)background.ImageSource);
+    }
+
     public BitmapSource Render()
     {
         var visual = new DrawingVisual();

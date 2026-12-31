@@ -71,6 +71,35 @@ static class Program
                 var compact = recognized.Replace(" ", "");
                 Check(recognized.Contains("截图工具") && compact.Contains("TESTCODE", StringComparison.OrdinalIgnoreCase)
                     && compact.Contains("123"), "local OCR");
+                foreach (int fontSize in new[] { 16, 32 })
+                foreach (bool dark in new[] { false, true })
+                {
+                    var lines = new DrawingVisual();
+                    using (var dc = lines.RenderOpen())
+                    {
+                        dc.DrawRectangle(dark ? Brushes.Black : Brushes.White, null, new Rect(0, 0, 440, 170));
+                        foreach (var (edgeY, line) in new[] { (0, "第一行内容"), (52, "截图提取文字测试"), (104, "最后一行内容") })
+                            dc.DrawText(new FormattedText(line, CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
+                                new Typeface("Microsoft YaHei"), fontSize, dark ? Brushes.White : Brushes.Black, 1), new Point(20, edgeY));
+                    }
+                    var screen = new RenderTargetBitmap(440, 170, 96, 96, PixelFormats.Pbgra32);
+                    screen.Render(lines);
+                    var crop = new SelectionImage(screen, new Size(440, 170), new Rect(20 + fontSize / 2, 50, 7 * fontSize, 52));
+                    var original = crop.Render();
+                    var before = new int[original.PixelWidth * original.PixelHeight];
+                    original.CopyPixels(before, original.PixelWidth * 4, 0);
+                    Check((await TextWindow.Recognize(crop.ForRecognition(original))).Trim() == "图提取文字测",
+                        "drop clipped left and right characters, dark=" + dark);
+                    var after = new int[before.Length];
+                    original.CopyPixels(after, original.PixelWidth * 4, 0);
+                    Check(before.SequenceEqual(after), "edge filtering leaves screenshot pixels intact");
+                    crop.Resize(screen, new Rect(10, fontSize * .65, 290, 104));
+                    Check((await TextWindow.Recognize(crop.ForRecognition(crop.Render()))).Trim() == "截图提取文字测试",
+                        "drop partial top and bottom lines after resize, dark=" + dark);
+                    crop.Move(screen, new Rect(20, 52, 8 * fontSize, 48));
+                    var full = crop.Render();
+                    Check(ReferenceEquals(full, crop.ForRecognition(full)), "retain complete edge characters after move");
+                }
                 const string pathSample = @"F:\My Tools\App_07\Run-2.exe";
                 var pathVisual = new DrawingVisual();
                 using (var dc = pathVisual.RenderOpen())
@@ -192,32 +221,102 @@ static class Program
                 var windows = new[] { new Rect(500, 0, 100, 200), new Rect(-15, 30, 165, 150), new Rect(0, 0, 600, 360) };
                 Check(WindowPicker.Hit(windows, new Point(50, 45), new Size(400, 240), new Size(600, 360)) ==
                     new Rect(0, 20, 100, 100), "z order, containment, clipping and DPI");
+                Check(TextWindow.TranslationUrl(@"请打开 D:\Apps\Photo\bin\Demo.exe").Contains("zh-CN%7Cen&") &&
+                    TextWindow.TranslationUrl("Please click “保存文件” to continue.").Contains("en%7Czh-CN&"),
+                    "ignore paths and quoted button labels for direction");
+                foreach (var sample in new[] { new string('x', 500), new string('字', 167),
+                    new string('x', 499) + "🚀e\u0301", new string('字', 166) + "\r\n\r\nHello world." })
+                {
+                    var chunks = TextWindow.TranslationParts(sample).ToArray();
+                    Check(string.Concat(chunks) == sample && chunks.All(part => System.Text.Encoding.UTF8.GetByteCount(part) <= 500
+                        && !char.IsHighSurrogate(part[^1]) && !char.IsLowSurrogate(part[0])) &&
+                        (sample.Length != 500 || chunks.Length == 1), "lossless UTF-8 boundaries");
+                }
+                var requests = new System.Collections.Generic.List<string>();
+                System.Threading.Tasks.Task<string> Echo(string url, System.Threading.CancellationToken token)
+                {
+                    requests.Add(url);
+                    var value = Uri.UnescapeDataString(url.Split("&q=")[1]);
+                    return System.Threading.Tasks.Task.FromResult(System.Text.Json.JsonSerializer.Serialize(
+                        new { responseStatus = 200, responseData = new { translatedText = value } }));
+                }
+                var message = new string('字', 160) + "。\r\n\r\n" + new string('x', 498) + "🚀";
+                Check(await TextWindow.Translate(message, default, fetch: Echo) == message && requests.Count == 3 &&
+                    requests.All(url => url.Contains("zh-CN%7Cen&")), "keep order, paragraph breaks and one direction");
+                Check(TextWindow.TranslationParts(new string('a', 490) + ". A short sentence.").First().EndsWith("."),
+                    "prefer sentence breaks over splitting words");
+                requests.Clear();
+                try
+                {
+                    await TextWindow.Translate(message, default, fetch: (url, token) =>
+                        requests.Count == 1 ? throw new IOException("offline") : Echo(url, token));
+                    throw new Exception("failed chunk returned a partial translation");
+                }
+                catch (IOException) { Check(requests.Count == 1, "failure stops further chunks"); }
+                using var stop = new System.Threading.CancellationTokenSource();
+                requests.Clear();
+                try
+                {
+                    await TextWindow.Translate(message, stop.Token, fetch: (url, token) => { stop.Cancel(); return Echo(url, token); });
+                    throw new Exception("canceled translation kept running");
+                }
+                catch (OperationCanceledException) { Check(requests.Count == 1, "cancel stops further requests"); }
                 foreach (var direct in new[] { false, true })
                 {
                     var pending = new System.Threading.Tasks.TaskCompletionSource<string>();
-                    var review = new TextWindow(source, pending.Task, direct);
-                    var content = (Grid)((Grid)review.Content).Children[1];
-                    var rightPane = (Grid)content.Children[1];
-                    var editor = rightPane.Children.OfType<TextBox>().First();
-                    var translation = rightPane.Children.OfType<TextBox>().Last();
-                    var actions = rightPane.Children.OfType<WrapPanel>().Single();
-                    var send = actions.Children.OfType<Button>().Single(b => b.Content.ToString() ==
-                        (direct ? "重新翻译" : "翻译原文"));
+                    requests.Clear();
+                    bool live = false;
+                    var review = new TextWindow(source, pending.Task, direct, (url, token) =>
+                        live ? TextWindow.FetchTranslation(url, token) : Echo(url, token));
+                    var editor = review.editor;
+                    var translation = review.result;
+                    var send = review.translate;
+                    var windowContent = (FrameworkElement)review.Content;
+                    void ArrangeReview(double width, double height)
+                    {
+                        windowContent.Measure(new Size(width, height));
+                        windowContent.Arrange(new Rect(0, 0, width, height));
+                        windowContent.UpdateLayout();
+                    }
+                    ArrangeReview(review.Width, review.Height);
+                    review.direction.ApplyTemplate();
+                    Check(review.Icon != null && review.closeWindow.ActualWidth > 0 &&
+                        review.direction.Template.FindName("PART_Popup", review.direction) is System.Windows.Controls.Primitives.Popup,
+                        "custom title, application icon and direction popup");
+                    Check(review.panes.Columns == 2 && review.snapshot.Source == source && !review.copyResult.IsEnabled,
+                        "wide review compares text below the original");
+                    ArrangeReview(review.MinWidth, review.MinHeight);
+                    Check(review.panes.Columns == 2 && review.editor.ActualHeight >= 75 && review.result.ActualHeight >= 75,
+                        "compact review keeps multiple lines visible");
+                    review.togglePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ArrangeReview(review.MinWidth, 640);
+                    Check(review.preview.Visibility == Visibility.Collapsed && review.panes.Columns == 1,
+                        "narrow review stacks text and can hide preview");
                     review.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
                     Check(editor.IsReadOnly && !send.IsEnabled && editor.Text == "" &&
-                        actions.Children.OfType<Button>().Single(b => b.Content.ToString() == "返回截图").IsEnabled,
+                        review.back.IsEnabled,
                         "preview ready while OCR pending");
                     pending.SetResult(new string('文', 167));
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     Check(!editor.IsReadOnly && editor.Text.Length == 167, "OCR fills editable text");
-                    Check(direct ? translation.Text.Contains("500") : translation.Text == "",
+                    Check(direct ? translation.Text == editor.Text && requests.Count == 2 : translation.Text == "" && requests.Count == 0,
                         "only direct translation runs on open: " + send.Content);
+                    requests.Clear();
                     editor.Text = new string('a', 501);
+                    var direction = review.direction;
+                    direction.SelectedIndex = 2;
+                    Check(!review.copyResult.IsEnabled && requests.Count == 0 && translation.Text == "", "editing and switching direction stay offline");
                     send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(translation.Text.Contains("500") && !editor.IsReadOnly && send.IsEnabled,
-                        "translation button validates edited text locally: " + send.Content);
+                    Check(review.copy.IsEnabled && review.copyResult.IsEnabled && translation.Text == editor.Text && requests.Count == 2 && !editor.IsReadOnly && send.IsEnabled &&
+                        requests.All(url => url.Contains("zh-CN%7Cen&")), "manual English target across chunks");
+                    direction.SelectedIndex = 1;
+                    requests.Clear();
+                    send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(requests.Count == 2 && requests.All(url => url.Contains("en%7Czh-CN&")), "manual Chinese target");
+                    direction.SelectedIndex = 0;
                     if (args.Contains("--online"))
                     {
+                        live = true;
                         editor.Text = direct ? "早上好" : "Good morning";
                         send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         var deadline = Environment.TickCount64 + 15_000;
@@ -238,8 +337,7 @@ static class Program
                 closed.Close();
                 late.SetResult(new string('文', 167));
                 await Dispatcher.Yield(DispatcherPriority.Background);
-                var closedPane = (Grid)((Grid)((Grid)closed.Content).Children[1]).Children[1];
-                Check(closedPane.Children.OfType<TextBox>().All(b => b.Text == ""), "closed preview ignores late OCR");
+                Check(closed.editor.Text == "" && closed.result.Text == "", "closed preview ignores late OCR");
                 var overlay = new CaptureWindow(source)
                 {
                     WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,

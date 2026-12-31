@@ -1,11 +1,11 @@
 using System.Net.Http;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Threading;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.Graphics.Imaging;
@@ -13,119 +13,69 @@ using Windows.Media.Ocr;
 
 namespace Jietu;
 
-internal sealed class TextWindow : Window
+internal sealed partial class TextWindow : Window
 {
-    public TextWindow(BitmapSource image, Task<string> recognition, bool autoTranslate)
+    public TextWindow(BitmapSource image, Task<string> recognition, bool autoTranslate,
+        Func<string, CancellationToken, Task<string>>? fetch = null)
     {
+        InitializeComponent();
         Title = autoTranslate ? "截图翻译" : "截图文字识别";
-        Width = 920;
-        Height = 600;
-        MinWidth = 720;
-        MinHeight = 440;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new SolidColorBrush(Color.FromRgb(248, 250, 252));
-
-        var root = new Grid { Margin = new Thickness(18) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-        heading.Children.Add(new TextBlock
+        // WPF 默认取 ICO 的第一帧，放大 16px 图标会发虚。
+        appMark.Source = Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: { } decoder } ? decoder.Frames[^1] : Icon;
+        minimize.Click += (_, _) => SystemCommands.MinimizeWindow(this);
+        maximize.Click += (_, _) =>
         {
-            Text = autoTranslate ? "截图翻译" : "提取截图中的文字",
-            FontSize = 22, FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(17, 24, 39))
-        });
-        heading.Children.Add(new TextBlock
-        {
-            Text = "左侧是截图预览，右侧文字可以直接修改、复制或翻译。",
-            Margin = new Thickness(0, 4, 0, 0), Foreground = new SolidColorBrush(Color.FromRgb(107, 114, 128))
-        });
-        Grid.SetRow(heading, 0);
-        root.Children.Add(heading);
-
-        var content = new Grid();
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
-        content.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        content.ColumnDefinitions[1].Width = new GridLength(1.1, GridUnitType.Star);
-
-        var preview = new Border
-        {
-            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(10),
-            Child = new Image { Source = image, Stretch = Stretch.Uniform }
+            if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+            else SystemCommands.MaximizeWindow(this);
         };
-        Grid.SetColumn(preview, 0);
-        content.Children.Add(preview);
-
-        var right = new Grid { Margin = new Thickness(16, 0, 0, 0) };
-        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(.7, GridUnitType.Star) });
-        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        TextBlock Label(string value) => new()
+        StateChanged += (_, _) =>
         {
-            Text = value, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6),
-            Foreground = new SolidColorBrush(Color.FromRgb(55, 65, 81))
+            bool full = WindowState == WindowState.Maximized;
+            maximize.Content = full ? "\uE923" : "\uE922";
+            maximize.ToolTip = full ? "还原" : "最大化";
         };
-        var originalLabel = Label("正在本机识别…");
-        Grid.SetRow(originalLabel, 0);
-        right.Children.Add(originalLabel);
-
-        var editor = new TextBox
+        closeWindow.Click += (_, _) => Close();
+        snapshot.Source = image;
+        dimensions.Text = $"{image.PixelWidth} × {image.PixelHeight} px";
+        var action = autoTranslate ? "重新翻译" : "翻译原文";
+        translate.Content = action;
+        layout.SizeChanged += (_, _) =>
         {
-            IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), FontSize = 16,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)), BorderThickness = new Thickness(1),
-            Background = Brushes.White
+            bool narrow = layout.ActualWidth < 650;
+            panes.Columns = narrow && layout.ActualHeight >= 510 ? 1 : 2;
+            preview.MaxHeight = layout.ActualHeight * (narrow ? .2 : .32);
+            dimensions.Visibility = privacy.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            compactPrivacy.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         };
-        var result = new TextBox
+        togglePreview.Click += (_, _) =>
         {
-            IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(12), FontSize = 16, BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-            BorderThickness = new Thickness(1), Background = new SolidColorBrush(Color.FromRgb(248, 250, 252))
+            bool hide = preview.Visibility == Visibility.Visible;
+            preview.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+            togglePreview.Content = hide ? "展开原图" : "收起原图";
+            togglePreview.Tag = hide ? "\uE70D" : "\uE70E";
         };
-        Grid.SetRow(editor, 1);
-        right.Children.Add(editor);
-        var resultLabel = Label("翻译结果");
-        resultLabel.Margin = new Thickness(0, 14, 0, 6);
-        Grid.SetRow(resultLabel, 2);
-        right.Children.Add(resultLabel);
-        Grid.SetRow(result, 3);
-        right.Children.Add(result);
-
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var copy = MakeButton("复制全文", Brushes.White, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
-        var translate = MakeButton(autoTranslate ? "重新翻译" : "翻译原文", new SolidColorBrush(Color.FromRgb(37, 99, 235)), Brushes.White);
-        var back = MakeButton("返回截图", Brushes.White, new SolidColorBrush(Color.FromRgb(75, 85, 99)));
-        actions.Children.Add(copy);
-        actions.Children.Add(translate);
-        actions.Children.Add(back);
-        Grid.SetRow(actions, 4);
-        right.Children.Add(actions);
-        Grid.SetColumn(right, 1);
-        content.Children.Add(right);
-        Grid.SetRow(content, 1);
-        root.Children.Add(content);
-
-        var footer = new TextBlock
-        {
-            Text = "OCR 在本机完成。只有点击翻译时才会发送文字，不会上传截图。",
-            Foreground = new SolidColorBrush(Color.FromRgb(107, 114, 128)), FontSize = 12, Margin = new Thickness(0, 12, 0, 0)
-        };
-        Grid.SetRow(footer, 2);
-        root.Children.Add(footer);
-        Content = root;
 
         ToolTipService.SetToolTip(originalLabel, "本地 PP-OCRv6 Medium；模型不可用时使用 Windows OCR。");
         copy.Click += (_, _) => Clipboard.SetText(editor.Text);
+        copyResult.Click += (_, _) => Clipboard.SetText(result.Text);
+        result.TextChanged += (_, _) => hint.Visibility = result.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         back.Click += (_, _) => Close();
         var cancel = new CancellationTokenSource();
         Closed += (_, _) => cancel.Cancel();
+        string SelectedPair() => direction.SelectedIndex switch
+        {
+            1 => "en|zh-CN",
+            2 => "zh-CN|en",
+            _ => LanguagePair(editor.Text)
+        };
+        void UpdateTarget()
+        {
+            copyResult.IsEnabled = false;
+            result.Clear();
+            resultLabel.Text = string.IsNullOrWhiteSpace(editor.Text) ? "译文" :
+                SelectedPair() == "zh-CN|en" ? "译文 · 英文" : "译文 · 简体中文";
+        }
+        direction.SelectionChanged += (_, _) => UpdateTarget();
         async void TranslateNow()
         {
             var requestText = editor.Text.Trim();
@@ -136,22 +86,35 @@ internal sealed class TextWindow : Window
                 return;
             }
             editor.IsReadOnly = true;
-            translate.IsEnabled = false;
+            direction.IsEnabled = translate.IsEnabled = false;
+            copyResult.IsEnabled = false;
+            translate.Content = "翻译中…";
             result.Text = "正在翻译…";
             try
             {
-                var translated = await Translate(requestText, cancel.Token);
-                if (editor.Text.Trim() == requestText) result.Text = translated;
+                var translated = await Translate(requestText, cancel.Token, SelectedPair(), fetch,
+                    (index, total) => result.Text = $"正在翻译第 {index}/{total} 段…");
+                if (!cancel.IsCancellationRequested && editor.Text.Trim() == requestText)
+                {
+                    result.Text = translated;
+                    copyResult.IsEnabled = !string.IsNullOrWhiteSpace(translated);
+                }
             }
             catch (ArgumentException ex) { result.Text = ex.Message; }
             catch (OperationCanceledException) { result.Text = "翻译超时，请检查网络后重试。"; }
             catch (Exception ex) { result.Text = "翻译失败，请检查网络或稍后重试。\n" + ex.Message; }
-            finally { editor.IsReadOnly = false; translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text); }
+            finally
+            {
+                translate.Content = action;
+                editor.IsReadOnly = false;
+                direction.IsEnabled = true;
+                translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
+            }
         }
         translate.Click += (_, _) => TranslateNow();
         editor.TextChanged += (_, _) =>
         {
-            result.Clear();
+            UpdateTarget();
             copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
             translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
         };
@@ -171,7 +134,7 @@ internal sealed class TextWindow : Window
                 return;
             }
             if (cancel.IsCancellationRequested) return;
-            originalLabel.Text = string.IsNullOrWhiteSpace(text) ? "未识别到文字（可手动输入）" : "识别文字（可编辑）";
+            originalLabel.Text = string.IsNullOrWhiteSpace(text) ? "可输入原文" : "原文 · 可编辑";
             editor.Text = text;
             editor.IsReadOnly = false;
             editor.Focus();
@@ -179,33 +142,60 @@ internal sealed class TextWindow : Window
         };
     }
 
-    private static Button MakeButton(string label, Brush background, Brush foreground)
+    private static string LanguagePair(string text)
     {
-        var button = new Button
-        {
-            Content = label, Background = background, Foreground = foreground, BorderBrush = foreground,
-            BorderThickness = new Thickness(1), Padding = new Thickness(14, 8, 14, 8),
-            Margin = new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, FontSize = 13
-        };
-        return button;
-    }
-
-    private static bool EnglishTarget(string text)
-    {
-        if (text.Any(c => c is >= '\u3040' and <= '\u30ff' or >= '\uac00' and <= '\ud7af')) return false;
-        var han = text.Count(c => c is >= '\u3400' and <= '\u9fff');
-        // 中英混排时用英文单词数和汉字数比较，避免单个误识别的汉字改变整段方向。
-        return han > 0 && han >= Regex.Count(text, @"[a-zA-Z]+");
+        // 只在判向时忽略链接、路径和引用的界面文字，不改动发送的原文。
+        var prose = Regex.Replace(text, @"(?:https?://|[A-Za-z]:[\\/])[\x21-\x7e]+", " ");
+        var outside = Regex.Replace(prose, @"“[^”\r\n]*”|「[^」\r\n]*」|""[^""\r\n]*""", " ");
+        if (Regex.IsMatch(outside, @"\p{L}")) prose = outside;
+        if (Regex.IsMatch(prose, @"[\u3040-\u30ff\uac00-\ud7af]")) return "autodetect|zh-CN";
+        int han = Regex.Count(prose, @"[\u3400-\u9fff]");
+        int words = Regex.Count(prose, @"[A-Za-z]+");
+        if (han > words || (han == words && han > 0 && Regex.IsMatch(prose, @"^\s*[\u3400-\u9fff]")))
+            return "zh-CN|en";
+        return words > 0 && Regex.IsMatch(text, @"[\u3400-\u9fff]") ? "en|zh-CN" : "autodetect|zh-CN";
     }
 
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 };
 
-    internal static string TranslationUrl(string text)
+    private const int MaxBytes = 500;
+
+    internal static string TranslationUrl(string text, string? pair = null)
     {
-        if (System.Text.Encoding.UTF8.GetByteCount(text) > 500) throw new ArgumentException("单次最多 500 字节，请分段翻译。");
-        var source = EnglishTarget(text) ? "zh-CN%7Cen" : "autodetect%7Czh-CN";
-        return $"https://api.mymemory.translated.net/get?langpair={source}&q={Uri.EscapeDataString(text)}";
+        if (Encoding.UTF8.GetByteCount(text) > MaxBytes) throw new ArgumentOutOfRangeException(nameof(text));
+        return $"https://api.mymemory.translated.net/get?langpair={Uri.EscapeDataString(pair ?? LanguagePair(text))}&q={Uri.EscapeDataString(text)}";
+    }
+
+    internal static IEnumerable<string> TranslationParts(string text)
+    {
+        for (int start = 0; start < text.Length;)
+        {
+            int end = start, bytes = 0, line = 0, sentence = 0, space = 0;
+            while (end < text.Length)
+            {
+                int length = System.Globalization.StringInfo.GetNextTextElementLength(text, end);
+                int count = Encoding.UTF8.GetByteCount(text, end, length);
+                if (count > MaxBytes)
+                {
+                    var rune = Rune.GetRuneAt(text, end);
+                    length = rune.Utf16SequenceLength;
+                    count = rune.Utf8SequenceLength;
+                }
+                if (bytes + count > MaxBytes) break;
+                bytes += count;
+                end += length;
+                char last = text[end - 1];
+                if (last is '\n' or '\r') line = end;
+                else if ("。！？!?；".Contains(last) || (last == '.' && end < text.Length && char.IsWhiteSpace(text[end])))
+                    sentence = end;
+                else if (char.IsWhiteSpace(last)) space = end;
+            }
+            if (end < text.Length)
+                end = line > 0 ? line : sentence > 0 ? sentence : space > 0 ? space : end;
+            yield return text[start..end];
+            start = end;
+        }
     }
 
     internal static string ParseTranslation(string body)
@@ -218,8 +208,36 @@ internal sealed class TextWindow : Window
         return !string.IsNullOrWhiteSpace(result) ? result : throw new InvalidOperationException("翻译服务没有返回译文。");
     }
 
-    internal static async Task<string> Translate(string text, CancellationToken token) =>
-        ParseTranslation(await Client.GetStringAsync(TranslationUrl(text), token));
+    internal static Task<string> FetchTranslation(string url, CancellationToken token) =>
+        Client.GetStringAsync(url, token);
+
+    internal static async Task<string> Translate(string text, CancellationToken token, string? pair = null,
+        Func<string, CancellationToken, Task<string>>? fetch = null, Action<int, int>? progress = null)
+    {
+        token.ThrowIfCancellationRequested();
+        pair ??= LanguagePair(text);
+        fetch ??= FetchTranslation;
+        var parts = TranslationParts(text).ToArray();
+        var output = new StringBuilder();
+        for (int i = 0; i < parts.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            string part = parts[i];
+            string body = part.Trim();
+            if (body.Length == 0) { output.Append(part); continue; }
+            if (parts.Length > 1) progress?.Invoke(i + 1, parts.Length);
+            string json = await fetch(TranslationUrl(body, pair), token);
+            token.ThrowIfCancellationRequested();
+            string translated = ParseTranslation(json).Trim();
+            int offset = part.Length - part.TrimStart().Length;
+            output.Append(part, 0, offset);
+            if (pair == "zh-CN|en" && output.Length > 0 && ".!?".Contains(output[^1]) && offset == 0)
+                output.Append(' ');
+            output.Append(translated);
+            output.Append(part, offset + body.Length, part.Length - offset - body.Length);
+        }
+        return output.ToString();
+    }
 
     internal static string CleanLine(string line)
     {

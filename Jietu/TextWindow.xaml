@@ -1,0 +1,271 @@
+<Window x:Class="Jietu.TextWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="/Jietu;component/Jietu.ico" Width="920" Height="620" MinWidth="520" MinHeight="460"
+        WindowStartupLocation="CenterOwner" UseLayoutRounding="True"
+        Background="#F3F6FA" Foreground="#19283E" FontFamily="Microsoft YaHei UI" FontSize="14">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#30445F"/>
+            <Setter Property="BorderBrush" Value="#CFD9E6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="face" CornerRadius="6" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                            <StackPanel x:Name="caption" TextElement.Foreground="{TemplateBinding Foreground}" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="{TemplateBinding Tag}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                <ContentPresenter/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="face" Property="BorderBrush" Value="#245DCF"/>
+                                <Setter TargetName="face" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="face" Property="Opacity" Value="0.65"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="face" Property="Background" Value="#E8EDF4"/>
+                                <Setter TargetName="face" Property="BorderBrush" Value="#E8EDF4"/>
+                                <Setter TargetName="caption" Property="TextElement.Foreground" Value="#54657C"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="9,0"/>
+            <Setter Property="Foreground" Value="#215BC5"/>
+            <Setter Property="Background" Value="#EFF5FF"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Tag" Value="&#xE8C8;"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="Foreground" Value="#19283E"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0,0,6,0"/>
+            <Setter Property="Margin" Value="14,10,6,12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="TextBlock.LineHeight" Value="25"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+        </Style>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#D9E2EE"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Margin" Value="6"/>
+            <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderBrush" Value="#598CEB"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Header" TargetType="Border">
+            <Setter Property="Padding" Value="16,9,12,9"/>
+            <Setter Property="BorderBrush" Value="#E4EAF2"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style x:Key="WindowAction" TargetType="Button">
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#354962"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E5EFFD"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#CEDFF9"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="row" CornerRadius="5" Padding="9,8" Background="Transparent">
+                            <DockPanel>
+                                <TextBlock x:Name="tick" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets"
+                                           Text="&#xE73E;" FontSize="12" VerticalAlignment="Center" Visibility="Hidden"/>
+                                <ContentPresenter/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="row" Property="Background" Value="#EDF3FD"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="#1E59C6"/>
+                                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#30445F"/>
+        </Style>
+        <ControlTemplate x:Key="DirectionPicker" TargetType="ComboBox">
+            <Grid>
+                <Border x:Name="field" CornerRadius="6" BorderThickness="1" BorderBrush="#CFD9E6" Background="White">
+                    <DockPanel Margin="12,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="arrow" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets"
+                                   Text="&#xE70D;" FontSize="11" VerticalAlignment="Center"/>
+                        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"/>
+                    </DockPanel>
+                </Border>
+                <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                              IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+                <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
+                       IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+                    <Border Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                            Margin="0,4" Padding="4" BorderBrush="#CAD7EA" BorderThickness="1" Background="White" CornerRadius="8">
+                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                    </Border>
+                </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="field" Property="BorderBrush" Value="#729BE7"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter TargetName="field" Property="BorderBrush" Value="#225DD2"/>
+                </Trigger>
+                <Trigger Property="IsDropDownOpen" Value="True">
+                    <Setter TargetName="arrow" Property="Text" Value="&#xE70E;"/>
+                    <Setter TargetName="field" Property="BorderBrush" Value="#225DD2"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter TargetName="field" Property="Background" Value="#E8EDF4"/>
+                    <Setter Property="Foreground" Value="#54657C"/>
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="46" Background="White" BorderBrush="#DCE5F1" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="minimize" Style="{StaticResource WindowAction}" Content="&#xE921;" ToolTip="最小化" AutomationProperties.Name="最小化"/>
+                    <Button x:Name="maximize" Style="{StaticResource WindowAction}" Content="&#xE922;" ToolTip="最大化"
+                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
+                    <Button x:Name="closeWindow" Content="&#xE8BB;" ToolTip="关闭" AutomationProperties.Name="关闭">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource WindowAction}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="#C92B3B"/>
+                                        <Setter Property="Foreground" Value="White"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </StackPanel>
+                <Image x:Name="appMark" Width="24" Height="24"
+                       Margin="16,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Style="{StaticResource Heading}" Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </DockPanel>
+        </Border>
+        <Grid x:Name="layout" Margin="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource Panel}" Padding="16,9,12,9">
+                <StackPanel>
+                    <DockPanel>
+                        <Button x:Name="togglePreview" DockPanel.Dock="Right" Style="{StaticResource SmallButton}"
+                                Content="收起原图" Tag="&#xE70E;"/>
+                        <TextBlock Style="{StaticResource Heading}" Text="截图预览"/>
+                        <TextBlock x:Name="compactPrivacy" Text="翻译仅发送文字，不传图片" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="#54657C" Visibility="Collapsed"/>
+                        <TextBlock x:Name="dimensions" VerticalAlignment="Center" Foreground="#61728A" FontSize="12" Margin="12,0,0,0"/>
+                    </DockPanel>
+                    <ScrollViewer x:Name="preview" VerticalScrollBarVisibility="Auto" Margin="0,8,0,3" Focusable="False">
+                        <Image x:Name="snapshot" Stretch="Uniform" StretchDirection="DownOnly"
+                               RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="选区原图"/>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+            <UniformGrid x:Name="panes" Grid.Row="1" Columns="2">
+                <Border Style="{StaticResource Panel}">
+                    <DockPanel>
+                        <Border Style="{StaticResource Header}" DockPanel.Dock="Top">
+                            <DockPanel>
+                                <Button x:Name="copy" DockPanel.Dock="Right" Style="{StaticResource SmallButton}" Content="复制原文"/>
+                                <TextBlock x:Name="originalLabel" Style="{StaticResource Heading}" Text="正在本机识别…"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBox x:Name="editor" AutomationProperties.Name="原文" IsReadOnly="True" AcceptsReturn="True"/>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Panel}" Background="#FAFCFF">
+                    <DockPanel>
+                        <Border Style="{StaticResource Header}" DockPanel.Dock="Top">
+                            <DockPanel>
+                                <Button x:Name="copyResult" DockPanel.Dock="Right" Style="{StaticResource SmallButton}"
+                                        Content="复制译文" IsEnabled="False"/>
+                                <TextBlock x:Name="resultLabel" Style="{StaticResource Heading}" Text="译文" Foreground="#215BC5"/>
+                            </DockPanel>
+                        </Border>
+                        <Grid>
+                            <TextBlock x:Name="hint" Foreground="#61728A" Margin="16,14" Text="翻译后在这里显示结果" TextWrapping="Wrap"/>
+                            <TextBox x:Name="result" AutomationProperties.Name="译文" IsReadOnly="True"/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </UniformGrid>
+            <DockPanel Grid.Row="2" Margin="6,8,6,6">
+                <Button x:Name="back" Tag="&#xE72B;" Content="返回截图" IsCancel="True"/>
+                <Button x:Name="translate" DockPanel.Dock="Right" Margin="10,0,0,0" Tag="&#xE8C1;"
+                        Background="#225DD2" Foreground="White" BorderBrush="#225DD2" MinWidth="112"/>
+                <ComboBox x:Name="direction" DockPanel.Dock="Right" Height="34" Width="166" Template="{StaticResource DirectionPicker}"
+                          VerticalContentAlignment="Center" SelectedIndex="0" AutomationProperties.Name="翻译方向"
+                          ToolTip="翻译方向（切换后请点击翻译）">
+                    <ComboBoxItem>自动判断</ComboBoxItem>
+                    <ComboBoxItem>英文 → 简体中文</ComboBoxItem>
+                    <ComboBoxItem>中文 → 英文</ComboBoxItem>
+                </ComboBox>
+                <TextBlock x:Name="privacy" Margin="14,0" FontSize="12" VerticalAlignment="Center" Foreground="#54657C"
+                           TextWrapping="Wrap" Text="本机识别 · 翻译只发送文字，不上传截图"/>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>
