@@ -1,28 +1,43 @@
 # Jietu Screenshot Tool
 
-A native Windows screenshot utility built with .NET 8 and WPF. Read the [Chinese guide](README.md).
+[中文说明](README.md) · [Workflow diagram](docs/screenshot-workflow.svg)
 
-![Jietu screenshot and editing workflow diagram](docs/screenshot-workflow.svg)
+Jietu is a Windows screenshot utility built with .NET 8 and WPF. It runs in the background without a main window or a tray icon. Press **`Alt+A`** to capture the primary display. The interface is in Chinese.
 
-> This is a feature-flow illustration, not a screenshot of the running application.
+![A trip pass with an arrow pointing to the circled gate and a 40-pixel mosaic brush over the booking ID](docs/capture.png)
 
-## Features
+*This example uses Jietu’s actual controls and a fictional ticket. The blue circle shows the brush footprint.*
 
-- Press `Alt+A` to open capture. The app also attempts to take over `Win+Shift+S`; if Windows will not register the shortcut, it falls back to a low-level keyboard hook.
-- Hovering a window outlines it in sky blue and dims the area outside it. Click to capture the window, or hold and drag to make a freeform rectangular selection.
-- After selecting, drag inside the selection to move it, or drag an edge or corner to resize it. Resize previews reveal the underlying desktop at the new bounds.
-- The capture toolbar provides arrow, rectangle, ellipse, pixel-mosaic brush, local text recognition, translation, copy, save, and cancel.
-- The mosaic brush paints continuously. Its diameter is adjustable from 4 to 100 pixels, with a default of 24 pixels. The circular cursor preview follows the selected diameter.
-- OCR runs locally. The text window shows the screenshot on the left and editable recognized text, copy, and translation results on the right.
-- Copy places the finished image on the clipboard. A file is written only after choosing Save and selecting a path, in PNG or JPEG format. Exported images include annotations and mosaic marks, but not the dimming overlay, selection frame, or toolbar.
-- Press `Esc` or right-click to cancel the current capture.
+## Capture and annotate
+
+1. **Select an area.** Hover over a window to see a sky-blue outline and a dimmed background. Click to select that window, or drag across windows to draw a rectangle. The screen returns to full brightness while you drag. Release to dim the area outside your selection.
+2. **Adjust the crop.** Before choosing a drawing tool, drag inside the selection to move it or drag an edge or corner to resize it. The preview shows the screen content under the new bounds as you drag.
+3. **Mark up the image.** Choose `▦` and drag the slider to set the brush diameter from 4 to 100 pixels (default 24). Hold the left mouse button and paint to pixelate. The circular cursor follows the brush size.
+4. **Copy or save.** Choose `✓` to copy the image for pasting, or `↓` to save a PNG or JPEG file. The image includes your annotations and mosaic strokes. The border, shading, brush cursor and toolbar appear only in the editor.
+
+| Toolbar, left to right | Actions |
+| --- | --- |
+| `↗`　`▭`　`○`　`▦` | Arrow, rectangle, ellipse, mosaic brush |
+| `Aa`　`文` | Extract text, translate directly |
+| `↓`　`✓`　`×` | Save image, copy image, cancel. Right-click or press `Esc` to cancel |
+
+## Extract and translate text
+
+- **Review first.** Choose `Aa` to recognize text locally. Compare the screenshot on the left with the editable text on the upper right. Choose **复制全文** to copy the current source text or **翻译原文** to translate it in the lower pane.
+- **Translate directly.** Choose `文` on the toolbar. Jietu sends the recognized text immediately and displays the translation in the app. Edit the source and choose **重新翻译** to try again. Choose **返回截图** to return to the capture editor.
+
+![Text review with the screenshot on the left and editable text, translation and actions on the right](docs/text-review.png)
+
+*The source text and translation shown here are examples.*
+
+> **Privacy**　Text recognition runs locally. Translation sends the current source text to the public MyMemory service. The image stays on your device. For sensitive material, use `Aa` and remove private details before translating. Split longer passages into requests of at most 500 UTF-8 bytes each.
 
 ## Requirements
 
 - Windows 10 version 2004 (build 19041) or later.
-- .NET 8 SDK. Visual Studio is not required. The project can be edited and run in VS Code.
-- OCR depends on Windows OCR language components installed on the machine. Results vary with image quality, fonts, and available language components.
-- Translation requires an internet connection and uses the public MyMemory service. Only recognized text is sent; the screenshot image is not uploaded. Each request is limited to 500 UTF-8 bytes. The public service may rate-limit requests or be temporarily unavailable. Chinese text defaults to English, and other languages default to Simplified Chinese.
+- Building from source requires the .NET 8 SDK. You can use VS Code without installing Visual Studio.
+- OCR depends on installed Windows OCR language components. Accuracy varies with image quality, fonts and language support. The checks include a Chinese and English sample.
+- Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. The public service may rate-limit requests or be temporarily unavailable.
 
 ## Build and test
 
@@ -60,7 +75,5 @@ The script does not remove the built-in Windows screenshot tool. `Alt+A` may fai
 
 ## Scope and limitations
 
-- Capture currently uses the primary display.
-- `Win+Shift+S` takeover may vary by Windows version and other hotkey utilities. `Alt+A` may also conflict with other apps.
-- OCR and translation quality or availability depend on Windows language components and the MyMemory public service.
+- Jietu also tries to register `Win+Shift+S` and falls back to a keyboard hook if registration fails. Behavior depends on your Windows version and other hotkey utilities.
 - This repository does not currently include a software license.

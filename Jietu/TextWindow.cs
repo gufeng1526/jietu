@@ -143,10 +143,12 @@ internal sealed class TextWindow : Window
                 var translated = await Translate(requestText, cancel.Token);
                 if (editor.Text.Trim() == requestText) result.Text = translated;
             }
+            catch (ArgumentException ex) { result.Text = ex.Message; }
             catch (OperationCanceledException) { result.Text = "翻译超时，请检查网络后重试。"; }
             catch (Exception ex) { result.Text = "翻译失败，请检查网络或稍后重试。\n" + ex.Message; }
             finally { editor.IsReadOnly = false; translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text); }
         }
+        translate.Click += (_, _) => TranslateNow();
         editor.TextChanged += (_, _) =>
         {
             result.Clear();
@@ -158,7 +160,7 @@ internal sealed class TextWindow : Window
         Loaded += (_, _) =>
         {
             editor.Focus();
-            if (autoTranslate) TranslateNow();
+            if (autoTranslate && translate.IsEnabled) TranslateNow();
         };
     }
 
@@ -176,9 +178,6 @@ internal sealed class TextWindow : Window
     private static bool EnglishTarget(string text) =>
         text.Any(c => c is >= '\u3400' and <= '\u9fff') &&
         !text.Any(c => c is >= '\u3040' and <= '\u30ff' or >= '\uac00' and <= '\ud7af');
-
-    internal static bool ShouldAutoTranslate(bool translate, string text) =>
-        translate && !string.IsNullOrWhiteSpace(text);
 
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 };

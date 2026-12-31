@@ -10,6 +10,7 @@ namespace Jietu;
 internal sealed class CaptureWindow : Window
 {
     private enum ResizeHandle { None, Move, Left, Top, Right, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+    private const double MinimumSide = 3;
 
     private readonly BitmapSource _screen;
     private readonly IReadOnlyList<Rect>? _windows;
@@ -68,7 +69,7 @@ internal sealed class CaptureWindow : Window
         _canvas.Children.Add(_image);
         _canvas.Children.Add(_frame);
         _canvas.Children.Add(_brushCursor);
-        foreach (var handle in Enum.GetValues<ResizeHandle>().Where(h => h != ResizeHandle.None))
+        foreach (var handle in Enum.GetValues<ResizeHandle>().Where(h => h is not (ResizeHandle.None or ResizeHandle.Move)))
         {
             var marker = new Rectangle
             {
@@ -257,7 +258,7 @@ internal sealed class CaptureWindow : Window
                 active.Background = new SolidColorBrush(Color.FromRgb(219, 234, 254));
                 _tool = tool;
                 _brushPanel.Visibility = tool == Tool.Mosaic ? Visibility.Visible : Visibility.Collapsed;
-                _canvas.Cursor = tool == Tool.Mosaic ? Cursors.None : Cursors.Cross;
+                _canvas.Cursor = tool == Tool.Mosaic ? Cursors.Arrow : Cursors.Cross;
                 if (tool != Tool.Mosaic) _brushCursor.Visibility = Visibility.Collapsed;
                 if (_selection != null) LayoutToolbar(_selection.Area);
             };
@@ -307,9 +308,11 @@ internal sealed class CaptureWindow : Window
         if (_selection == null || _tool != Tool.Mosaic || !_selection.Area.Contains(point) ||
             _canvas.RenderSize.Width <= 0 || _canvas.RenderSize.Height <= 0)
         {
+            if (_tool == Tool.Mosaic) _canvas.Cursor = Cursors.Arrow;
             _brushCursor.Visibility = Visibility.Collapsed;
             return;
         }
+        _canvas.Cursor = Cursors.None;
         var sx = _screen.PixelWidth / _canvas.RenderSize.Width;
         var sy = _screen.PixelHeight / _canvas.RenderSize.Height;
         var diameter = _brushSizeSlider.Value;
@@ -337,11 +340,13 @@ internal sealed class CaptureWindow : Window
     {
         if (_selection == null) return ResizeHandle.None;
         var area = _selection.Area;
-        const double edge = 12;
-        bool left = Math.Abs(point.X - area.Left) <= edge;
-        bool right = Math.Abs(point.X - area.Right) <= edge;
-        bool top = Math.Abs(point.Y - area.Top) <= edge;
-        bool bottom = Math.Abs(point.Y - area.Bottom) <= edge;
+        // 小选区的中间一半留给整体移动，外侧仍可抓住边框。
+        var insetX = Math.Min(12, area.Width / 4);
+        var insetY = Math.Min(12, area.Height / 4);
+        bool left = point.X >= area.Left - 12 && point.X <= area.Left + insetX;
+        bool right = point.X <= area.Right + 12 && point.X >= area.Right - insetX;
+        bool top = point.Y >= area.Top - 12 && point.Y <= area.Top + insetY;
+        bool bottom = point.Y <= area.Bottom + 12 && point.Y >= area.Bottom - insetY;
         if (left && top) return ResizeHandle.TopLeft;
         if (right && top) return ResizeHandle.TopRight;
         if (left && bottom) return ResizeHandle.BottomLeft;
@@ -451,19 +456,18 @@ internal sealed class CaptureWindow : Window
         var startArea = _resizeStartArea;
         var dx = point.X - _resizeStartPoint.X;
         var dy = point.Y - _resizeStartPoint.Y;
-        const double minimum = 12;
         var left = startArea.Left;
         var top = startArea.Top;
         var right = startArea.Right;
         var bottom = startArea.Bottom;
         if (_resizeHandle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft)
-            left = Math.Clamp(startArea.Left + dx, 0, right - minimum);
+            left = Math.Clamp(startArea.Left + dx, 0, Math.Max(0, right - MinimumSide));
         if (_resizeHandle is ResizeHandle.Right or ResizeHandle.TopRight or ResizeHandle.BottomRight)
-            right = Math.Clamp(startArea.Right + dx, left + minimum, view.Width);
+            right = Math.Clamp(startArea.Right + dx, Math.Min(view.Width, left + MinimumSide), view.Width);
         if (_resizeHandle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight)
-            top = Math.Clamp(startArea.Top + dy, 0, bottom - minimum);
+            top = Math.Clamp(startArea.Top + dy, 0, Math.Max(0, bottom - MinimumSide));
         if (_resizeHandle is ResizeHandle.Bottom or ResizeHandle.BottomLeft or ResizeHandle.BottomRight)
-            bottom = Math.Clamp(startArea.Bottom + dy, top + minimum, view.Height);
+            bottom = Math.Clamp(startArea.Bottom + dy, Math.Min(view.Height, top + MinimumSide), view.Height);
         var next = new Rect(new Point(left, top), new Point(right, bottom));
         if (finish) _selection.Resize(_screen, next);
         UpdateSelectionVisuals(finish ? null : next);
@@ -519,7 +523,7 @@ internal sealed class CaptureWindow : Window
             _frame.Stroke = Brushes.DodgerBlue;
             _frame.StrokeThickness = 2;
             if (!rect.IsEmpty) Place(_frame, rect);
-            if (finish && rect.Width >= 3 && rect.Height >= 3)
+            if (finish && rect.Width >= MinimumSide && rect.Height >= MinimumSide)
             {
                 _selection = new SelectionImage(_screen, view, rect);
                 _image.Source = _selection.Image;

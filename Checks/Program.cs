@@ -115,38 +115,46 @@ static class Program
                     TextWindow.TranslationUrl("日本語です").Contains("%7Czh-CN&"), "translation targets and escaping");
                 Check(TextWindow.CleanLine("中 文　字 TEST CODE\n下 一 行") == "中文字 TEST CODE\n下一行", "OCR spacing");
                 Check(TextWindow.ParseTranslation("""{"responseStatus":200,"responseData":{"translatedText":"a\n\u4e2d"}}""") == "a\n中", "JSON translation");
-                if (args.Contains("--online"))
-                {
-                    foreach (var sample in new[] { "Good morning", "早上好" })
-                    {
-                        var translated = await TextWindow.Translate(sample, default);
-                        Console.WriteLine(sample + " => " + translated);
-                        Check(sample == "Good morning" ? (translated.Contains("早上好") || translated.Trim() == "早安") :
-                            translated.Contains("morning", StringComparison.OrdinalIgnoreCase), "live translation");
-                    }
-                }
                 Check(CaptureWindow.IsClick(new Point(), new Point(2, 1), 100) &&
                     !CaptureWindow.IsClick(new Point(), new Point(4, 0), 20) &&
                     !CaptureWindow.IsClick(new Point(), new Point(), 600), "click vs drag and hold");
                 var windows = new[] { new Rect(500, 0, 100, 200), new Rect(-15, 30, 165, 150), new Rect(0, 0, 600, 360) };
                 Check(WindowPicker.Hit(windows, new Point(50, 45), new Size(400, 240), new Size(600, 360)) ==
                     new Rect(0, 20, 100, 100), "z order, containment, clipping and DPI");
-                Check(TextWindow.ShouldAutoTranslate(false, "中文") == false &&
-                    TextWindow.ShouldAutoTranslate(true, "") == false &&
-                    TextWindow.ShouldAutoTranslate(true, "中文"), "one-click translation gate");
-                var review = new TextWindow(source, "中文", true);
-                var root = (Grid)review.Content;
-                var content = (Grid)root.Children[1];
-                var ocrRight = (Grid)content.Children[1];
-                var editor = ocrRight.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
-                var actions = ocrRight.Children.OfType<WrapPanel>().Single();
-                var send = actions.Children.OfType<Button>().Single(b => b.Content.ToString() == "重新翻译");
-                Check(send.Content.ToString() == "重新翻译", "online translation button");
-                editor.Text = "Sample text";
-                Check(send.Content.ToString() == "重新翻译", "edited target");
-                editor.Clear();
-                Check(!send.IsEnabled, "empty text cannot send");
-                review.Close();
+                foreach (var direct in new[] { false, true })
+                {
+                    var review = new TextWindow(source, "中文", direct);
+                    var content = (Grid)((Grid)review.Content).Children[1];
+                    var rightPane = (Grid)content.Children[1];
+                    var editor = rightPane.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
+                    var translation = rightPane.Children.OfType<TextBox>().Single(b => b.IsReadOnly);
+                    var actions = rightPane.Children.OfType<WrapPanel>().Single();
+                    var send = actions.Children.OfType<Button>().Single(b => b.Content.ToString() ==
+                        (direct ? "重新翻译" : "翻译原文"));
+                    editor.Text = new string('文', 167);
+                    review.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                    Check(direct ? translation.Text.Contains("500") : translation.Text == "",
+                        "only direct translation runs on open: " + send.Content);
+                    editor.Text = new string('a', 501);
+                    send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(translation.Text.Contains("500") && !editor.IsReadOnly && send.IsEnabled,
+                        "translation button validates edited text locally: " + send.Content);
+                    if (args.Contains("--online"))
+                    {
+                        editor.Text = direct ? "早上好" : "Good morning";
+                        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var deadline = Environment.TickCount64 + 15_000;
+                        while (editor.IsReadOnly && Environment.TickCount64 < deadline)
+                            await System.Threading.Tasks.Task.Delay(50);
+                        Check(!editor.IsReadOnly, "translation finished: " + send.Content);
+                        Console.WriteLine(editor.Text + " => " + translation.Text);
+                        Check(direct ? translation.Text.Contains("morning", StringComparison.OrdinalIgnoreCase) :
+                            translation.Text.Contains("早上好") || translation.Text.Trim() == "早安", "live " + send.Content);
+                    }
+                    editor.Clear();
+                    Check(!send.IsEnabled && translation.Text == "", "empty text clears result and disables translation");
+                    review.Close();
+                }
                 var overlay = new CaptureWindow(source)
                 {
                     WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
@@ -193,6 +201,11 @@ static class Program
                 updateBrushCursor.Invoke(overlay, new object[] { brushPoint });
                 Check(Math.Abs((brushCursor.Width + brushCursor.StrokeThickness) * pixelsPerDip - 40) < .1,
                     "forty-pixel brush cursor matches brush size");
+                var canvas = (Canvas)brushCursor.Parent;
+                Check(canvas.Cursor == System.Windows.Input.Cursors.None, "brush replaces pointer over selection");
+                updateBrushCursor.Invoke(overlay, new object[] { new Point(1, 1) });
+                Check(brushCursor.Visibility == Visibility.Collapsed && canvas.Cursor == System.Windows.Input.Cursors.Arrow,
+                    "pointer remains visible outside brush area");
                 Check(Canvas.GetLeft(toolbar) + toolbar.ActualWidth <= grid.ActualWidth + 1 &&
                     Canvas.GetTop(toolbar) + toolbar.ActualHeight <= grid.ActualHeight - 80, "edge toolbar");
                 Button FindButton(string name) => ((WrapPanel)toolbar.Child).Children.OfType<Button>()
@@ -284,6 +297,34 @@ static class Program
                 Check(manuallySelected.Area.Width > 100 && dragShades.Any(s => s.Visibility == Visibility.Visible),
                     "manual drag replaces hover target and shades outside new selection");
                 freeDrag.Close();
+                var tiny = new CaptureWindow(source)
+                {
+                    WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,
+                    Topmost = false, ShowActivated = false, ShowInTaskbar = false
+                };
+                tiny.Show();
+                tiny.UpdateLayout();
+                var drag = type.GetMethod("Drag", flags)!;
+                type.GetField("_start", flags)!.SetValue(tiny, new Point(0, 0));
+                drag.Invoke(tiny, new object[] { new Point(6, 6), true });
+                var tinySelection = (SelectionImage)type.GetField("_selection", flags)!.GetValue(tiny)!;
+                var tinyCanvas = (Canvas)((Rectangle)type.GetField("_frame", flags)!.GetValue(tiny)!).Parent;
+                Check(tinyCanvas.Children.OfType<Rectangle>().Count(r => r.Fill == Brushes.White) == 8,
+                    "only edge and corner handles are visible");
+                void Adjust(Point from, Point to)
+                {
+                    type.GetMethod("BeginDrag", flags)!.Invoke(tiny, new object[] { from });
+                    drag.Invoke(tiny, new object[] { to, true });
+                }
+                Adjust(new Point(0, 0), new Point(-3, -3));
+                Check(tinySelection.Area == new Rect(0, 0, 6, 6), "tiny corner resize stays on screen");
+                Adjust(new Point(6, 6), new Point(10, 10));
+                Check(tinySelection.Area == new Rect(0, 0, 10, 10), "nearest corner expands tiny crop");
+                Adjust(new Point(5, 5), new Point(595, 355));
+                Check(tinySelection.Area == new Rect(590, 350, 10, 10), "move a tiny selection by its center");
+                Adjust(new Point(600, 360), new Point(605, 365));
+                Check(tinySelection.Area == new Rect(590, 350, 10, 10), "tiny resize at bottom right");
+                tiny.Close();
                 var shadeAreas = CaptureWindow.ShadeAreas(new Rect(100, 50, 200, 100), new Size(600, 360));
                 Check(shadeAreas.SequenceEqual(new[] { new Rect(0, 0, 600, 50), new Rect(0, 150, 600, 210),
                     new Rect(0, 50, 100, 100), new Rect(300, 50, 300, 100) }), "shade follows preview bounds");
