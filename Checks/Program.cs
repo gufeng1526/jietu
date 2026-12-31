@@ -64,10 +64,58 @@ static class Program
                 Check(Math.Abs(adjustable.Area.X - 100) < .01 && Math.Abs(adjustable.Area.Y - 50) < .01,
                     "move selection after capture");
                 var recognized = await TextWindow.Recognize(plain);
+                var workerField = typeof(PaddleText).GetField("_worker",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                var firstWorker = (System.Diagnostics.Process)workerField.GetValue(null)!;
                 Console.WriteLine("OCR [" + recognized + "]");
                 var compact = recognized.Replace(" ", "");
                 Check(recognized.Contains("截图工具") && compact.Contains("TESTCODE", StringComparison.OrdinalIgnoreCase)
                     && compact.Contains("123"), "local OCR");
+                const string pathSample = @"F:\My Tools\App_07\Run-2.exe";
+                var pathVisual = new DrawingVisual();
+                using (var dc = pathVisual.RenderOpen())
+                {
+                    dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 320, 45));
+                    dc.DrawText(new FormattedText(pathSample, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                        new Typeface("Consolas"), 15, Brushes.Gray, 1), new Point(10, 10));
+                }
+                var pathImage = new RenderTargetBitmap(320, 45, 96, 96, PixelFormats.Pbgra32);
+                pathImage.Render(pathVisual);
+                pathImage.Freeze();
+                Check(await System.Threading.Tasks.Task.Run(() => PaddleText.Read(pathImage)) == pathSample && await TextWindow.Recognize(pathImage) == pathSample,
+                    "embedded OCR and capture entry preserve mixed-case path and spaces");
+                foreach (var ink in new[] { Brushes.Black, Brushes.White, Brushes.DarkGray })
+                {
+                    var sample = new DrawingVisual();
+                    using (var dc = sample.RenderOpen())
+                    {
+                        dc.DrawRectangle(ink == Brushes.White ? Brushes.Black : Brushes.White, null, new Rect(0, 0, 340, 80));
+                        dc.DrawText(new FormattedText("文件已保存，点击打开文件夹。\nOpen the file and click OK.",
+                            CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
+                            new Typeface("Microsoft YaHei"), 12, ink, 1), new Point(10, 5));
+                    }
+                    var small = new RenderTargetBitmap(340, 80, 96, 96, PixelFormats.Pbgra32);
+                    small.Render(sample);
+                    var words = await TextWindow.Recognize(small);
+                    Console.WriteLine(words);
+                    if (ink == Brushes.DarkGray)
+                        Check(words.Contains("已保存") && words.Contains("Open"), "low contrast text remains visible");
+                    else
+                        Check(words.Contains("文件已保存，点击打开文件夹。") && words.Contains("Open the file and click OK."),
+                            "small text, punctuation and English spaces, ink=" + ink);
+                }
+                Check(firstWorker != null && ReferenceEquals(firstWorker, workerField.GetValue(null)),
+                    "consecutive extractions reuse the same local OCR worker");
+                if (args.Contains("--ocr-idle"))
+                {
+                    using var observed = System.Diagnostics.Process.GetProcessById(firstWorker!.Id);
+                    await observed.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(16));
+                    Check(workerField.GetValue(null) == null, "idle OCR worker exits");
+                    Check(await System.Threading.Tasks.Task.Run(() => PaddleText.Read(pathImage)) == pathSample,
+                        "OCR reloads after idle without losing accuracy");
+                }
+                Check(TextWindow.TranslationUrl("Please open 文件 and try again").Contains("%7Czh-CN&") &&
+                    TextWindow.TranslationUrl("点击 Windows 设置").Contains("%7Cen&"), "mixed translation direction");
                 selection.Preview(Tool.Rectangle, new Point(120, 120), new Point(30, 30));
                 Check(Pixel(selection.Render(), 15, 20) == 0xff0000, "reverse rectangle preview");
                 selection.ClearPreview();
@@ -114,6 +162,29 @@ static class Program
                     TextWindow.TranslationUrl("中文").Contains("%7Cen&") &&
                     TextWindow.TranslationUrl("日本語です").Contains("%7Czh-CN&"), "translation targets and escaping");
                 Check(TextWindow.CleanLine("中 文　字 TEST CODE\n下 一 行") == "中文字 TEST CODE\n下一行", "OCR spacing");
+                Check(TextWindow.CleanLine(@"位置： d ： \My Files\Demo.exe ，按 AIt+F4") ==
+                    @"位置：D:\My Files\Demo.exe，按 Alt+F4", "drive letter, spaces in path and shortcut");
+                Check(TextWindow.CleanLine("AIt text, a : b") == "AIt text, a : b", "ordinary Latin text is unchanged");
+                Check(TextWindow.CrossCheck(@"位置：D:\My Files\ 〕 ava.txt", @"位置：D:\My Files\Java.txt") ==
+                    @"位置：D:\My Files\Java.txt", "repair path only with a second reading");
+                Check(TextWindow.CrossCheck(@"D:\ 〕 ava.txt", @"D:\Lava.txt") == @"D:\ 〕 ava.txt" &&
+                    TextWindow.CrossCheck("没有运行", "没有运行。") == "没有运行。" &&
+                    TextWindow.CrossCheck("没有运行", "正在运行。") == "没有运行", "no unsupported OCR corrections");
+                Check(TextWindow.CrossCheck(@"E:\Tools\Samp1e\App.exe", @"E:\Tools\Sample\App .exe") ==
+                    @"E:\Tools\Sample\App.exe", "standalone path with corroborating letters");
+                Check(TextWindow.CrossCheck(@"D:\Logs\v1\A.exe", @"D:\Logs\vl\A.exe") == @"D:\Logs\v1\A.exe" &&
+                    TextWindow.CrossCheck(@"D:\My Files\Test1ng.exe", @"D:\MyFiles\Testlng.exe") == @"D:\My Files\Test1ng.exe",
+                    "do not rewrite versions or different paths");
+                var paths = new[] { @"D:\ab1e", @"D:\able" };
+                TextWindow.CheckPaths(paths, new[] { "0", @"D:\ab1e", @"D:\able" });
+                Check(paths[0] == @"D:\ab1e", "similar paths cannot correct each other");
+                var broken = new[] { @"E:\Apps\Samp1e-Build\ 〕 · exe" };
+                TextWindow.RecoverPaths(broken, new[] { @"E:\Apps\Sample-Build\Agent ． exe" },
+                    new[] { @"E:\Apps\Samp1e-Build\Agent · exe" });
+                Check(broken[0] == @"E:\Apps\Sample-Build\Agent.exe", "recover missing filename from two full readings");
+                var uncertain = new[] { @"E:\Apps\ 〕 · exe" };
+                TextWindow.RecoverPaths(uncertain, new[] { @"E:\Apps\One.exe" }, new[] { @"E:\Apps\Two.exe" });
+                Check(uncertain[0] == @"E:\Apps\ 〕 · exe", "conflicting filenames are not guessed");
                 Check(TextWindow.ParseTranslation("""{"responseStatus":200,"responseData":{"translatedText":"a\n\u4e2d"}}""") == "a\n中", "JSON translation");
                 Check(CaptureWindow.IsClick(new Point(), new Point(2, 1), 100) &&
                     !CaptureWindow.IsClick(new Point(), new Point(4, 0), 20) &&
@@ -123,16 +194,22 @@ static class Program
                     new Rect(0, 20, 100, 100), "z order, containment, clipping and DPI");
                 foreach (var direct in new[] { false, true })
                 {
-                    var review = new TextWindow(source, "中文", direct);
+                    var pending = new System.Threading.Tasks.TaskCompletionSource<string>();
+                    var review = new TextWindow(source, pending.Task, direct);
                     var content = (Grid)((Grid)review.Content).Children[1];
                     var rightPane = (Grid)content.Children[1];
-                    var editor = rightPane.Children.OfType<TextBox>().Single(b => !b.IsReadOnly);
-                    var translation = rightPane.Children.OfType<TextBox>().Single(b => b.IsReadOnly);
+                    var editor = rightPane.Children.OfType<TextBox>().First();
+                    var translation = rightPane.Children.OfType<TextBox>().Last();
                     var actions = rightPane.Children.OfType<WrapPanel>().Single();
                     var send = actions.Children.OfType<Button>().Single(b => b.Content.ToString() ==
                         (direct ? "重新翻译" : "翻译原文"));
-                    editor.Text = new string('文', 167);
                     review.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                    Check(editor.IsReadOnly && !send.IsEnabled && editor.Text == "" &&
+                        actions.Children.OfType<Button>().Single(b => b.Content.ToString() == "返回截图").IsEnabled,
+                        "preview ready while OCR pending");
+                    pending.SetResult(new string('文', 167));
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    Check(!editor.IsReadOnly && editor.Text.Length == 167, "OCR fills editable text");
                     Check(direct ? translation.Text.Contains("500") : translation.Text == "",
                         "only direct translation runs on open: " + send.Content);
                     editor.Text = new string('a', 501);
@@ -155,6 +232,14 @@ static class Program
                     Check(!send.IsEnabled && translation.Text == "", "empty text clears result and disables translation");
                     review.Close();
                 }
+                var late = new System.Threading.Tasks.TaskCompletionSource<string>();
+                var closed = new TextWindow(source, late.Task, true);
+                closed.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                closed.Close();
+                late.SetResult(new string('文', 167));
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                var closedPane = (Grid)((Grid)((Grid)closed.Content).Children[1]).Children[1];
+                Check(closedPane.Children.OfType<TextBox>().All(b => b.Text == ""), "closed preview ignores late OCR");
                 var overlay = new CaptureWindow(source)
                 {
                     WindowState = WindowState.Normal, Width = 600, Height = 360, Left = -30000,

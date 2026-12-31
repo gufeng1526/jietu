@@ -36,7 +36,7 @@ Jietu 是一款用 .NET 8 和 WPF 开发的 Windows 截图工具。启动后它�
 
 - Windows 10 版本 2004（内部版本 19041）或更高版本。
 - 从源码构建需要 .NET 8 SDK，可使用 VS Code，无需完整安装 Visual Studio。
-- 文字识别依赖 Windows 已安装的 OCR 语言组件。识别效果会受图片清晰度、字体和语言组件影响。自检包含中英文识别样例。
+- 本机识别使用 [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) 和内嵌的 [PP-OCRv6 Medium](https://github.com/PaddlePaddle/PaddleOCR) 模型（Apache-2.0）。请保留输出目录内的依赖文件。模型不可用时回退到 Windows OCR，需要对应语言组件。
 - 翻译需要联网。中文默认译为英语，其他语言默认译为简体中文。公共服务可能限流或暂时不可用。
 
 ## 构建和检查

@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Threading;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -14,7 +15,7 @@ namespace Jietu;
 
 internal sealed class TextWindow : Window
 {
-    public TextWindow(BitmapSource image, string text, bool autoTranslate)
+    public TextWindow(BitmapSource image, Task<string> recognition, bool autoTranslate)
     {
         Title = autoTranslate ? "截图翻译" : "截图文字识别";
         Width = 920;
@@ -71,13 +72,13 @@ internal sealed class TextWindow : Window
             Text = value, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6),
             Foreground = new SolidColorBrush(Color.FromRgb(55, 65, 81))
         };
-        var originalLabel = Label("识别文字（可编辑）");
+        var originalLabel = Label("正在本机识别…");
         Grid.SetRow(originalLabel, 0);
         right.Children.Add(originalLabel);
 
         var editor = new TextBox
         {
-            Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12), FontSize = 16,
             BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)), BorderThickness = new Thickness(1),
             Background = Brushes.White
@@ -120,8 +121,7 @@ internal sealed class TextWindow : Window
         root.Children.Add(footer);
         Content = root;
 
-        var languages = string.Join("、", OcrEngine.AvailableRecognizerLanguages.Select(l => l.DisplayName));
-        ToolTipService.SetToolTip(originalLabel, $"本机 OCR 语言：{languages}");
+        ToolTipService.SetToolTip(originalLabel, "本地 PP-OCRv6 Medium；模型不可用时使用 Windows OCR。");
         copy.Click += (_, _) => Clipboard.SetText(editor.Text);
         back.Click += (_, _) => Close();
         var cancel = new CancellationTokenSource();
@@ -155,10 +155,25 @@ internal sealed class TextWindow : Window
             copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
             translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
         };
-        copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
-        translate.IsEnabled = copy.IsEnabled;
-        Loaded += (_, _) =>
+        copy.IsEnabled = translate.IsEnabled = false;
+        Loaded += async (_, _) =>
         {
+            string text;
+            try { text = await recognition; }
+            catch (Exception ex)
+            {
+                if (!cancel.IsCancellationRequested)
+                {
+                    originalLabel.Text = "识别失败";
+                    result.Text = ex.Message;
+                    editor.IsReadOnly = false;
+                }
+                return;
+            }
+            if (cancel.IsCancellationRequested) return;
+            originalLabel.Text = string.IsNullOrWhiteSpace(text) ? "未识别到文字（可手动输入）" : "识别文字（可编辑）";
+            editor.Text = text;
+            editor.IsReadOnly = false;
             editor.Focus();
             if (autoTranslate && translate.IsEnabled) TranslateNow();
         };
@@ -175,9 +190,13 @@ internal sealed class TextWindow : Window
         return button;
     }
 
-    private static bool EnglishTarget(string text) =>
-        text.Any(c => c is >= '\u3400' and <= '\u9fff') &&
-        !text.Any(c => c is >= '\u3040' and <= '\u30ff' or >= '\uac00' and <= '\ud7af');
+    private static bool EnglishTarget(string text)
+    {
+        if (text.Any(c => c is >= '\u3040' and <= '\u30ff' or >= '\uac00' and <= '\ud7af')) return false;
+        var han = text.Count(c => c is >= '\u3400' and <= '\u9fff');
+        // 中英混排时用英文单词数和汉字数比较，避免单个误识别的汉字改变整段方向。
+        return han > 0 && han >= Regex.Count(text, @"[a-zA-Z]+");
+    }
 
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 };
@@ -202,23 +221,202 @@ internal sealed class TextWindow : Window
     internal static async Task<string> Translate(string text, CancellationToken token) =>
         ParseTranslation(await Client.GetStringAsync(TranslationUrl(text), token));
 
-    internal static string CleanLine(string line) =>
-        System.Text.RegularExpressions.Regex.Replace(line, @"(?<=[\u3400-\u9fff])[ \t\u3000]+(?=[\u3400-\u9fff])", "");
+    internal static string CleanLine(string line)
+    {
+        line = Regex.Replace(line, @"(?<=[\u3400-\u9fff，。！？；：、])[ \t\u3000]+(?=[\u3400-\u9fff，。！？；：、])", "");
+        line = Regex.Replace(line, @"(?<=[，：；、])[ \t]+(?=[a-zA-Z0-9])", "");
+        line = Regex.Replace(line, @"(?<=[a-zA-Z0-9])[ \t]+(?=[，。！？；：、])", "");
+        line = Regex.Replace(line, @"(?<![a-zA-Z0-9])([a-zA-Z]) *[：:] *(?=\\)", m => m.Groups[1].Value.ToUpperInvariant() + ":");
+        return Regex.Replace(line, @"(?<![a-zA-Z0-9])A[Il]t *\+ *(?=[a-zA-Z0-9])", "Alt+");
+    }
+
+    internal static string CrossCheck(string line, string alternate)
+    {
+        if (NeedsPathCheck(line))
+        {
+            // 只有整条路径吻合，才采纳另一遍读出的字母；保留文件名中的空格和版本号。
+            string candidate = Regex.Replace(line, @"(?<=[a-zA-Z])1(?=[a-zA-Z])", "l");
+            if (candidate == Regex.Replace(alternate, @" +(?=\.[a-zA-Z0-9]+$)", "")) return candidate;
+        }
+        // 仅采纳另一遍 OCR 也能定位的字符，不能凭文件夹名猜文件名。
+        if (line.Contains(@":\"))
+            line = Regex.Replace(line, @"\\ *[〕］] *([a-zA-Z0-9_.-]+)", m =>
+            {
+                string candidate = @"\J" + m.Groups[1].Value;
+                return alternate.Contains(candidate, StringComparison.Ordinal) ? candidate : m.Value;
+            });
+        if (line.Length >= 3 && Regex.IsMatch(line, @"[\u3400-\u9fff]{3}$")
+            && alternate.EndsWith(line[^3..] + "。", StringComparison.Ordinal))
+            line += "。";
+        return line;
+    }
+
+    internal static void CheckPaths(string[] lines, string[] alternate)
+    {
+        static bool IsPath(string text) => Regex.IsMatch(text, @"^[A-Z]:\\");
+        var paths = alternate.Where(IsPath).ToArray();
+        if (lines.Count(IsPath) != paths.Length) return;
+        int next = 0;
+        for (int i = 0; i < lines.Length; i++)
+            if (IsPath(lines[i])) lines[i] = CrossCheck(lines[i], paths[next++]);
+    }
+
+    private static bool BrokenPath(string text) =>
+        Regex.IsMatch(text, @"^[A-Z]:\\.*(?:[〕］×]| [．·] | \. [a-zA-Z]{2,}$)");
+
+    internal static void RecoverPaths(string[] lines, string[] first, string[] second)
+    {
+        static bool IsPath(string s) => Regex.IsMatch(s, @"^[A-Z]:\\");
+        static string Normalize(string s) => Regex.Replace(s, @" +[.．·] *(?=[a-zA-Z0-9]{1,8}$)", ".");
+        var a = first.Where(IsPath).ToArray();
+        var b = second.Where(IsPath).ToArray();
+        if (a.Length != b.Length || lines.Count(IsPath) != a.Length) return;
+
+        int next = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (!IsPath(lines[i])) continue;
+            int index = next++;
+            if (!BrokenPath(lines[i])) continue;
+            // 缺字时只采用两次独立识别都读到的整条路径，不拼接目录和文件名。
+            var left = Normalize(a[index]);
+            var right = Normalize(b[index]);
+            if (left[0] != lines[i][0] || BrokenPath(left) || BrokenPath(right)) continue;
+            if (left == right || CrossCheck(right, left) == left) lines[i] = left;
+            else if (CrossCheck(left, right) == right) lines[i] = right;
+        }
+    }
+
+    private static bool NeedsPathCheck(string line) =>
+        Regex.IsMatch(line, @"^[A-Z]:\\.*[a-zA-Z]1[a-zA-Z]");
+
+    private static string ReadLine(OcrLine line)
+    {
+        var words = line.Words;
+        if (words.Count < 2 || !line.Text.Any(char.IsAsciiLetterOrDigit)
+            || line.Text != string.Join(" ", words.Select(word => word.Text)))
+            return CleanLine(line.Text);
+
+        var text = new System.Text.StringBuilder(words[0].Text);
+        for (int i = 1; i < words.Count; i++)
+        {
+            var left = words[i - 1].BoundingRect;
+            var right = words[i].BoundingRect;
+            // Windows OCR 有时把一个英文单词切成好几块，只合并间距明显小于空格的片段。
+            bool joined = char.IsAsciiLetterOrDigit(words[i - 1].Text[^1]) && char.IsAsciiLetterOrDigit(words[i].Text[0])
+                && right.X >= left.X && right.X - left.Right < Math.Max(left.Height, right.Height) * .2;
+            if (!joined) text.Append(' ');
+            text.Append(words[i].Text);
+        }
+        return CleanLine(text.ToString());
+    }
+
+    // 只增强黑白反差大的局部区域，避免把浅灰色文字和背景一起压成白色。
+    private static void EnhanceText(byte[] pixels, int width, int height)
+    {
+        const int block = 32;
+        for (int top = 0; top < height; top += block)
+        for (int left = 0; left < width; left += block)
+        {
+            int bottom = Math.Min(top + block, height), right = Math.Min(left + block, width);
+            int min = 255, max = 0;
+            for (int y = top; y < bottom; y++)
+            for (int i = (y * width + left) * 4; i < (y * width + right) * 4; i += 4)
+            {
+                int gray = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
+                min = Math.Min(min, gray);
+                max = Math.Max(max, gray);
+            }
+            if (min > 48 || max < 207) continue;
+            for (int y = top; y < bottom; y++)
+            for (int i = (y * width + left) * 4; i < (y * width + right) * 4; i += 4)
+            {
+                for (int channel = i; channel < i + 3; channel++)
+                    pixels[channel] = (byte)Math.Clamp(2 * pixels[channel] - 127, 0, 255);
+            }
+        }
+    }
 
     internal static async Task<string> Recognize(BitmapSource image)
+    {
+        var source = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
+        try
+        {
+            return await Task.Run(() => PaddleText.Read(source));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"PP-OCRv6 failed: {ex.GetType().Name}");
+            return await RecognizeWindows(image);
+        }
+    }
+
+    private static async Task<string> RecognizeWindows(BitmapSource image)
     {
         var engine = OcrEngine.TryCreateFromUserProfileLanguages()
             ?? OcrEngine.AvailableRecognizerLanguages.Select(lang => OcrEngine.TryCreateFromLanguage(lang)).FirstOrDefault()
             ?? throw new InvalidOperationException("请在 Windows 设置的“时间和语言”中安装所需语言的光学字符识别 (OCR) 组件。");
         double scale = (double)OcrEngine.MaxImageDimension / Math.Max(image.PixelWidth, image.PixelHeight);
         scale = Math.Min(scale, Math.Max(image.PixelWidth, image.PixelHeight) <= 1400 ? 2 : 1);
-        if (scale != 1) image = new TransformedBitmap(image, new ScaleTransform(scale, scale));
-        if (image.Format != PixelFormats.Bgra32) image = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
-        var pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
-        image.CopyPixels(pixels, image.PixelWidth * 4, 0);
-        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8,
-            image.PixelWidth, image.PixelHeight, BitmapAlphaMode.Ignore);
-        var result = await engine.RecognizeAsync(bitmap);
-        return string.Join(Environment.NewLine, result.Lines.Select(line => CleanLine(line.Text)));
+        var (lines, outOfOrder) = await ReadAt(scale, scale > 1);
+        // 增强后同一行可能被拆到段落末尾。仅在原对比度下顺序恢复、字数接近时切换。
+        if (outOfOrder && scale > 1)
+        {
+            var (plain, stillUnordered) = await ReadAt(scale, false);
+            if (!stillUnordered && plain.Sum(s => s.Length) >= lines.Sum(s => s.Length) * .9)
+                lines = plain;
+        }
+        if (scale == 2 && lines.Any(BrokenPath))
+        {
+            var (first, _) = await ReadAt(1.30, false, smooth: true);
+            var (second, _) = await ReadAt(1.43, false);
+            RecoverPaths(lines, first, second);
+        }
+        if (scale == 2 && lines.Any(NeedsPathCheck))
+        {
+            var (paths, _) = await ReadAt(1.44, false, smooth: true);
+            CheckPaths(lines, paths);
+        }
+        if (scale == 2 && lines.Any(line => Regex.IsMatch(line, @"\\ *[〕］]|[\u3400-\u9fff]{3}$")))
+        {
+            // 第二次不增强对比度，换一个采样比例复核小标点和路径。
+            var (alternate, _) = await ReadAt(1.43, false);
+            if (alternate.Length == lines.Length)
+                for (int i = 0; i < lines.Length; i++)
+                    lines[i] = CrossCheck(lines[i], alternate[i]);
+        }
+        return string.Join(Environment.NewLine, lines);
+
+        async Task<(string[], bool)> ReadAt(double zoom, bool enhance, bool smooth = false)
+        {
+            BitmapSource input = zoom == 1 ? image : new TransformedBitmap(image, new ScaleTransform(zoom, zoom));
+            if (smooth)
+            {
+                var visual = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+                using (var dc = visual.RenderOpen())
+                    dc.DrawImage(image, new Rect(0, 0, image.PixelWidth * zoom, image.PixelHeight * zoom));
+                var resized = new RenderTargetBitmap(input.PixelWidth, input.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+                resized.Render(visual);
+                input = resized;
+            }
+            if (input.Format != PixelFormats.Bgra32) input = new FormatConvertedBitmap(input, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[input.PixelWidth * input.PixelHeight * 4];
+            input.CopyPixels(pixels, input.PixelWidth * 4, 0);
+            if (enhance) EnhanceText(pixels, input.PixelWidth, input.PixelHeight);
+            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8,
+                input.PixelWidth, input.PixelHeight, BitmapAlphaMode.Ignore);
+            int width = input.PixelWidth;
+            var result = await engine.RecognizeAsync(bitmap);
+            var starts = result.Lines.Where(l => l.Words.Count > 0).Select(l => l.Words[0].BoundingRect).ToArray();
+            bool reversed = starts.Zip(starts.Skip(1), (a, b) => b.Bottom < a.Top).Any(back => back);
+            var text = result.Lines.Select(ReadLine).ToArray();
+            // 代码块右上角的复制图标有时被排到路径后，误读成单独一行的 0。
+            if (reversed && text.Length >= 3 && text.Length == starts.Length && text[^1] == "0" && text[^2].Contains(@":\")
+                && starts[^1].Left > width * .85 && starts[^1].Width >= starts[^1].Height * .9
+                && starts.Take(starts.Length - 2).Any(w => w.Top < starts[^1].Bottom && w.Bottom > starts[^1].Top))
+                text = text[..^1];
+            return (text, reversed);
+        }
     }
 }

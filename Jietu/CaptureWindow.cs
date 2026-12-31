@@ -579,25 +579,16 @@ internal sealed class CaptureWindow : Window
         encoder.Save(stream);
     }
 
-    private async void ReadText(bool translate)
+    private void ReadText(bool translate)
     {
-        _toolbar.IsEnabled = _canvas.IsEnabled = false;
-        Cursor = Cursors.Wait;
         try
         {
             var image = _selection!.Render();
-            var text = await TextWindow.Recognize(image);
-            if (!IsVisible) return;
-            new TextWindow(image, text, translate) { Owner = this }.ShowDialog();
+            new TextWindow(image, TextWindow.Recognize(image), translate) { Owner = this }.ShowDialog();
         }
         catch (Exception ex)
         {
             if (IsVisible) MessageBox.Show(this, ex.Message, "文字处理失败");
-        }
-        finally
-        {
-            Cursor = Cursors.Arrow;
-            _toolbar.IsEnabled = _canvas.IsEnabled = true;
         }
     }
 }

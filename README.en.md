@@ -36,7 +36,7 @@ Jietu is a Windows screenshot utility built with .NET 8 and WPF. It runs in the 
 
 - Windows 10 version 2004 (build 19041) or later.
 - Building from source requires the .NET 8 SDK. You can use VS Code without installing Visual Studio.
-- OCR depends on installed Windows OCR language components. Accuracy varies with image quality, fonts and language support. The checks include a Chinese and English sample.
+- Local OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) with bundled [PP-OCRv6 Medium](https://github.com/PaddlePaddle/PaddleOCR) models (Apache-2.0). Keep the output directory together. Only the Windows OCR fallback needs installed language components.
 - Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. The public service may rate-limit requests or be temporarily unavailable.
 
 ## Build and test
