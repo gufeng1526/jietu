@@ -15,11 +15,10 @@ namespace Jietu;
 
 internal sealed partial class TextWindow : Window
 {
-    public TextWindow(BitmapSource image, Task<string> recognition, bool autoTranslate,
-        Func<string, CancellationToken, Task<string>>? fetch = null)
+    public TextWindow(BitmapSource image, Task<string> recognition)
     {
         InitializeComponent();
-        Title = autoTranslate ? "截图翻译" : "截图文字识别";
+        Title = "截图文字识别";
         // WPF 默认取 ICO 的第一帧，放大 16px 图标会发虚。
         appMark.Source = Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: { } decoder } ? decoder.Frames[^1] : Icon;
         minimize.Click += (_, _) => SystemCommands.MinimizeWindow(this);
@@ -37,16 +36,8 @@ internal sealed partial class TextWindow : Window
         closeWindow.Click += (_, _) => Close();
         snapshot.Source = image;
         dimensions.Text = $"{image.PixelWidth} × {image.PixelHeight} px";
-        var action = autoTranslate ? "重新翻译" : "翻译原文";
-        translate.Content = action;
         layout.SizeChanged += (_, _) =>
-        {
-            bool narrow = layout.ActualWidth < 650;
-            panes.Columns = narrow && layout.ActualHeight >= 510 ? 1 : 2;
-            preview.MaxHeight = layout.ActualHeight * (narrow ? .2 : .32);
-            dimensions.Visibility = privacy.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-            compactPrivacy.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        };
+            preview.MaxHeight = layout.ActualHeight * (layout.ActualWidth < 650 ? .2 : .32);
         togglePreview.Click += (_, _) =>
         {
             bool hide = preview.Visibility == Visibility.Visible;
@@ -57,92 +48,33 @@ internal sealed partial class TextWindow : Window
 
         ToolTipService.SetToolTip(originalLabel, "本地 PP-OCRv6 Medium；模型不可用时使用 Windows OCR。");
         copy.Click += (_, _) => Clipboard.SetText(editor.Text);
-        copyResult.Click += (_, _) => Clipboard.SetText(result.Text);
-        result.TextChanged += (_, _) => hint.Visibility = result.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         back.Click += (_, _) => Close();
-        var cancel = new CancellationTokenSource();
-        Closed += (_, _) => cancel.Cancel();
-        string SelectedPair() => direction.SelectedIndex switch
-        {
-            1 => "en|zh-CN",
-            2 => "zh-CN|en",
-            _ => LanguagePair(editor.Text)
-        };
-        void UpdateTarget()
-        {
-            copyResult.IsEnabled = false;
-            result.Clear();
-            resultLabel.Text = string.IsNullOrWhiteSpace(editor.Text) ? "译文" :
-                SelectedPair() == "zh-CN|en" ? "译文 · 英文" : "译文 · 简体中文";
-        }
-        direction.SelectionChanged += (_, _) => UpdateTarget();
-        async void TranslateNow()
-        {
-            var requestText = editor.Text.Trim();
-            if (string.IsNullOrWhiteSpace(requestText))
-            {
-                result.Text = "没有可翻译的文字。";
-                translate.IsEnabled = false;
-                return;
-            }
-            editor.IsReadOnly = true;
-            direction.IsEnabled = translate.IsEnabled = false;
-            copyResult.IsEnabled = false;
-            translate.Content = "翻译中…";
-            result.Text = "正在翻译…";
-            try
-            {
-                var translated = await Translate(requestText, cancel.Token, SelectedPair(), fetch,
-                    (index, total) => result.Text = $"正在翻译第 {index}/{total} 段…");
-                if (!cancel.IsCancellationRequested && editor.Text.Trim() == requestText)
-                {
-                    result.Text = translated;
-                    copyResult.IsEnabled = !string.IsNullOrWhiteSpace(translated);
-                }
-            }
-            catch (ArgumentException ex) { result.Text = ex.Message; }
-            catch (OperationCanceledException) { result.Text = "翻译超时，请检查网络后重试。"; }
-            catch (Exception ex) { result.Text = "翻译失败，请检查网络或稍后重试。\n" + ex.Message; }
-            finally
-            {
-                translate.Content = action;
-                editor.IsReadOnly = false;
-                direction.IsEnabled = true;
-                translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
-            }
-        }
-        translate.Click += (_, _) => TranslateNow();
-        editor.TextChanged += (_, _) =>
-        {
-            UpdateTarget();
-            copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
-            translate.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
-        };
-        copy.IsEnabled = translate.IsEnabled = false;
+        bool closed = false;
+        Closed += (_, _) => closed = true;
+        copy.IsEnabled = false;
+        editor.TextChanged += (_, _) => copy.IsEnabled = !string.IsNullOrWhiteSpace(editor.Text);
         Loaded += async (_, _) =>
         {
             string text;
             try { text = await recognition; }
             catch (Exception ex)
             {
-                if (!cancel.IsCancellationRequested)
+                if (!closed)
                 {
-                    originalLabel.Text = "识别失败";
-                    result.Text = ex.Message;
+                    originalLabel.Text = "识别失败：" + ex.Message;
                     editor.IsReadOnly = false;
                 }
                 return;
             }
-            if (cancel.IsCancellationRequested) return;
+            if (closed) return;
             originalLabel.Text = string.IsNullOrWhiteSpace(text) ? "可输入原文" : "原文 · 可编辑";
             editor.Text = text;
             editor.IsReadOnly = false;
             editor.Focus();
-            if (autoTranslate && translate.IsEnabled) TranslateNow();
         };
     }
 
-    private static string LanguagePair(string text)
+    internal static string LanguagePair(string text)
     {
         // 只在判向时忽略链接、路径和引用的界面文字，不改动发送的原文。
         var prose = Regex.Replace(text, @"(?:https?://|[A-Za-z]:[\\/])[\x21-\x7e]+", " ");
@@ -212,7 +144,7 @@ internal sealed partial class TextWindow : Window
         Client.GetStringAsync(url, token);
 
     internal static async Task<string> Translate(string text, CancellationToken token, string? pair = null,
-        Func<string, CancellationToken, Task<string>>? fetch = null, Action<int, int>? progress = null)
+        Func<string, CancellationToken, Task<string>>? fetch = null)
     {
         token.ThrowIfCancellationRequested();
         pair ??= LanguagePair(text);
@@ -225,7 +157,6 @@ internal sealed partial class TextWindow : Window
             string part = parts[i];
             string body = part.Trim();
             if (body.Length == 0) { output.Append(part); continue; }
-            if (parts.Length > 1) progress?.Invoke(i + 1, parts.Length);
             string json = await fetch(TranslationUrl(body, pair), token);
             token.ThrowIfCancellationRequested();
             string translated = ParseTranslation(json).Trim();
@@ -355,21 +286,22 @@ internal sealed partial class TextWindow : Window
         }
     }
 
-    internal static async Task<string> Recognize(BitmapSource image)
+    internal static async Task<string> Recognize(BitmapSource image, List<PositionedLine>? positions = null)
     {
         var source = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
         try
         {
-            return await Task.Run(() => PaddleText.Read(source));
+            return await Task.Run(() => PaddleText.Read(source, positions));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"PP-OCRv6 failed: {ex.GetType().Name}");
-            return await RecognizeWindows(image);
+            positions?.Clear();
+            return await RecognizeWindows(image, positions);
         }
     }
 
-    private static async Task<string> RecognizeWindows(BitmapSource image)
+    private static async Task<string> RecognizeWindows(BitmapSource image, List<PositionedLine>? positions)
     {
         var engine = OcrEngine.TryCreateFromUserProfileLanguages()
             ?? OcrEngine.AvailableRecognizerLanguages.Select(lang => OcrEngine.TryCreateFromLanguage(lang)).FirstOrDefault()
@@ -377,6 +309,7 @@ internal sealed partial class TextWindow : Window
         double scale = (double)OcrEngine.MaxImageDimension / Math.Max(image.PixelWidth, image.PixelHeight);
         scale = Math.Min(scale, Math.Max(image.PixelWidth, image.PixelHeight) <= 1400 ? 2 : 1);
         var (lines, outOfOrder) = await ReadAt(scale, scale > 1);
+        if (positions != null) return string.Join(Environment.NewLine, lines);
         // 增强后同一行可能被拆到段落末尾。仅在原对比度下顺序恢复、字数接近时切换。
         if (outOfOrder && scale > 1)
         {
@@ -434,6 +367,19 @@ internal sealed partial class TextWindow : Window
                 && starts[^1].Left > width * .85 && starts[^1].Width >= starts[^1].Height * .9
                 && starts.Take(starts.Length - 2).Any(w => w.Top < starts[^1].Bottom && w.Bottom > starts[^1].Top))
                 text = text[..^1];
+            if (positions != null)
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    var box = Rect.Empty;
+                    foreach (var word in result.Lines[i].Words)
+                    {
+                        var r = word.BoundingRect;
+                        box.Union(new Rect(r.X / zoom, r.Y / zoom, r.Width / zoom, r.Height / zoom));
+                    }
+                    if (!box.IsEmpty) positions.Add(new(text[i], box));
+                }
+            }
             return (text, reversed);
         }
     }

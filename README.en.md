@@ -18,26 +18,26 @@ Jietu is a Windows screenshot utility built with .NET 8 and WPF. It runs in the 
 | Toolbar, left to right | Actions |
 | --- | --- |
 | `↗`　`▭`　`○`　`▦` | Arrow, rectangle, ellipse, mosaic brush |
-| `Aa`　`文` | Extract text, translate directly |
+| `Aa`　`翻` | Extract text, translate directly |
 | `↓`　`✓`　`×` | Save image, copy image, cancel. Right-click or press `Esc` to cancel |
 
 ## Extract and translate text
 
-- **Review first.** Choose `Aa` to recognize text locally. Check the editable text against the screenshot above, then choose **翻译原文** to translate it. You can collapse the preview and copy the source and translation separately.
-- **Translate directly.** Choose `文` on the toolbar. Jietu sends the recognized text immediately and displays the translation in the app. Edit the source and choose **重新翻译** to try again. Choose **返回截图** to return to the capture editor.
+- **Extract text.** Choose `Aa` to recognize text locally. Review, edit and copy the text below the collapsible screenshot preview.
+- **Translate in place.** Choose `翻` to replace text in the capture, wrapping each paragraph within its original area. Click again to cancel, or choose **原文** to restore the original. Copy and save include the visible translation.
 
-![Collapsible screenshot preview above the source text and translation](docs/review-layout.png)
+![Collapsible screenshot preview above the editable text](docs/extract.png)
 
-*The source text and translation shown here are examples.*
+*The text shown here is an example.*
 
-> **Privacy**　Text recognition runs locally. Translation sends the current source text to the public MyMemory service. The image stays on your device. For sensitive material, use `Aa` and remove private details before translating. Long text is automatically split into requests of at most 500 UTF-8 bytes and reassembled in order.
+> **Privacy**　Text recognition runs locally. Translation sends the current source text to the public MyMemory service. The image stays on your device. For sensitive material, use only `Aa` and avoid `翻`. Long text is automatically split into requests of at most 500 UTF-8 bytes and reassembled in order.
 
 ## Requirements
 
 - Windows 10 version 2004 (build 19041) or later.
 - Building from source requires the .NET 8 SDK. You can use VS Code without installing Visual Studio.
 - Local OCR uses [SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR) with bundled [PP-OCRv6 Medium](https://github.com/PaddlePaddle/PaddleOCR) models (Apache-2.0). Keep the output directory together. Only the Windows OCR fallback needs installed language components.
-- Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. Override the direction next to the result and click translate again if needed. The public service may rate-limit requests or be temporarily unavailable.
+- Translation requires internet access. Chinese defaults to English and other languages default to Simplified Chinese. The public service may rate-limit requests or be temporarily unavailable.
 
 ## Build and test
 

@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
@@ -50,6 +52,8 @@ internal sealed class CaptureWindow : Window
     private long _pressed;
     private bool _manual;
     private bool _rightCancelPending;
+    private CancellationTokenSource? _translating;
+    private Button _translate = null!;
     internal bool Completed { get; private set; }
 
     public CaptureWindow(BitmapSource screen, IReadOnlyList<Rect>? windows = null)
@@ -100,6 +104,7 @@ internal sealed class CaptureWindow : Window
             Dispatcher.BeginInvoke(Close, System.Windows.Threading.DispatcherPriority.Input);
         };
 
+        Closed += (_, _) => _translating?.Cancel();
         Loaded += (_, _) => Highlight(Mouse.GetPosition(_canvas));
         _canvas.MouseLeave += (_, _) =>
         {
@@ -169,6 +174,7 @@ internal sealed class CaptureWindow : Window
             }
             else if (!_selection.Area.Contains(point)) return;
         }
+        CancelTranslation();
         Highlight(point);
         _start = point;
         _pressed = Environment.TickCount64;
@@ -264,8 +270,9 @@ internal sealed class CaptureWindow : Window
             };
         }
         Separator();
-        Add("Aa", () => ReadText(false), "提取文字");
-        Add("文", () => ReadText(true), "翻译");
+        Add("Aa", ReadText, "提取文字");
+        _translate = Add("翻", async () => await TranslateSelection(), "翻译");
+        UpdateTranslationButton();
         Separator();
         Add("↓", () => Finish(true), "保存到本地");
         Add("✓", () => Finish(false), "复制图片到剪贴板",
@@ -469,7 +476,7 @@ internal sealed class CaptureWindow : Window
         if (_resizeHandle is ResizeHandle.Bottom or ResizeHandle.BottomLeft or ResizeHandle.BottomRight)
             bottom = Math.Clamp(startArea.Bottom + dy, Math.Min(view.Height, top + MinimumSide), view.Height);
         var next = new Rect(new Point(left, top), new Point(right, bottom));
-        if (finish) _selection.Resize(_screen, next);
+        if (finish) { _selection.Resize(_screen, next); UpdateTranslationButton(); }
         UpdateSelectionVisuals(finish ? null : next);
     }
 
@@ -483,7 +490,7 @@ internal sealed class CaptureWindow : Window
         var left = Math.Clamp(area.Left + dx, 0, Math.Max(0, view.Width - area.Width));
         var top = Math.Clamp(area.Top + dy, 0, Math.Max(0, view.Height - area.Height));
         var next = new Rect(left, top, area.Width, area.Height);
-        if (finish) _selection.Move(_screen, next);
+        if (finish) { _selection.Move(_screen, next); UpdateTranslationButton(); }
         UpdateSelectionVisuals(finish ? null : next);
     }
 
@@ -543,6 +550,7 @@ internal sealed class CaptureWindow : Window
 
     private void Finish(bool save)
     {
+        CancelTranslation();
         try
         {
             if (save)
@@ -579,13 +587,72 @@ internal sealed class CaptureWindow : Window
         encoder.Save(stream);
     }
 
-    private void ReadText(bool translate)
+    private void UpdateTranslationButton(string? progress = null)
     {
+        bool translated = _selection?.HasTranslation == true;
+        var caption = (TextBlock)_translate.Content;
+        caption.Text = progress ?? (translated ? "原文" : "翻");
+        caption.FontSize = progress != null ? 12 : translated ? 15 : 22;
+        _translate.ToolTip = progress != null ? "正在翻译，点击取消" : translated ? "恢复原文" :
+            "原位翻译 · 仅发送识别文字到 MyMemory，不上传截图";
+        AutomationProperties.SetName(_translate, progress != null ? "取消翻译" : translated ? "恢复原文" : "翻译");
+    }
+
+    private void CancelTranslation()
+    {
+        if (_translating == null) return;
+        _translating.Cancel();
+        _translating = null;
+        UpdateTranslationButton();
+    }
+
+    internal async Task TranslateSelection(Func<string, CancellationToken, Task<string>>? fetch = null)
+    {
+        if (_selection == null) return;
+        if (_translating != null) { CancelTranslation(); return; }
+        if (_selection.HasTranslation)
+        {
+            _selection.SetTranslation(null);
+            UpdateTranslationButton();
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        _translating = request;
+        UpdateTranslationButton("识别中");
+        try
+        {
+            var image = _selection.Render();
+            var lines = new List<PositionedLine>();
+            await TextWindow.Recognize(_selection.ForRecognition(image), lines);
+            request.Token.ThrowIfCancellationRequested();
+            var layer = await InlineTranslation.Create(image, lines, request.Token,
+                (i, n) => UpdateTranslationButton(n == 1 ? "翻译中" : $"{i}/{n}"), fetch);
+            if (!request.IsCancellationRequested) _selection.SetTranslation(layer);
+        }
+        catch (Exception ex)
+        {
+            if (!request.IsCancellationRequested && IsVisible)
+                MessageBox.Show(this, ex is InvalidOperationException ? ex.Message : "翻译失败，请检查网络后重试。", "原位翻译");
+        }
+        finally
+        {
+            if (_translating == request)
+            {
+                _translating = null;
+                UpdateTranslationButton();
+            }
+        }
+    }
+
+    private void ReadText()
+    {
+        CancelTranslation();
         try
         {
             var image = _selection!.Render();
             var input = _selection.ForRecognition(image);
-            new TextWindow(image, TextWindow.Recognize(input), translate) { Owner = this }.ShowDialog();
+            new TextWindow(image, TextWindow.Recognize(input)) { Owner = this }.ShowDialog();
         }
         catch (Exception ex)
         {

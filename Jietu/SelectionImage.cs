@@ -10,6 +10,19 @@ internal enum Tool { Arrow, Rectangle, Ellipse, Mosaic }
 internal sealed class SelectionImage
 {
     private readonly DrawingGroup _drawing = new();
+    private int _baseLayers = 1;
+    private DrawingGroup? _translation;
+    public bool HasTranslation => _translation != null;
+
+    public void SetTranslation(DrawingGroup? layer)
+    {
+        if (_translation != null) _drawing.Children.Remove(_translation);
+        _translation = layer;
+        // 调整尺寸后第 2 层是已合成的旧底图，译文必须在它上面。
+        if (layer != null) _drawing.Children.Insert(_baseLayers, layer);
+        _mosaic = null;
+    }
+
     private Rect _bounds;
     private readonly Pen _pen;
     private BitmapSource? _mosaic;
@@ -36,6 +49,7 @@ internal sealed class SelectionImage
 
     public void Resize(BitmapSource screen, Rect selection)
     {
+        SetTranslation(null);
         var oldArea = Area;
         var oldImage = Render();
         var crop = Pixels(selection, _sx, _sy, screen.PixelWidth, screen.PixelHeight);
@@ -46,6 +60,7 @@ internal sealed class SelectionImage
         _drawing.Children.Add(new ImageDrawing(new CroppedBitmap(screen, crop), _bounds));
 
         var offset = new Vector((oldArea.X - Area.X) * _sx, (oldArea.Y - Area.Y) * _sy);
+        _baseLayers = 2;
         _drawing.Children.Add(new ImageDrawing(oldImage,
             new Rect(offset.X, offset.Y, oldImage.PixelWidth, oldImage.PixelHeight)));
         _mosaic = null;
@@ -56,6 +71,8 @@ internal sealed class SelectionImage
 
     public void Move(BitmapSource screen, Rect selection)
     {
+        SetTranslation(null);
+        _baseLayers = 1;
         var crop = Pixels(selection, _sx, _sy, screen.PixelWidth, screen.PixelHeight);
         Area = new Rect(crop.X / _sx, crop.Y / _sy, crop.Width / _sx, crop.Height / _sy);
         _bounds = new Rect(0, 0, crop.Width, crop.Height);
